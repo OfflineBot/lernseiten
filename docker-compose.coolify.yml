@@ -1,0 +1,17 @@
+# Für Coolify (Build Pack „Docker Compose“, Docker Compose Location: /docker-compose.coolify.yml).
+# Domain in Coolify beim Service „lernseiten“ eintragen als  https://lernen.example.com:8770
+# (die :8770 ist nur der Port im Container; öffentlich bleibt es 443).
+services:
+  lernseiten:
+    build: .
+    restart: unless-stopped
+    environment:
+      - TRUST_PROXY=1
+      - REGISTRIERUNG=${REGISTRIERUNG:-offen}
+      - BEISPIEL=${BEISPIEL:-1}
+      - PUBLIC_URL=${PUBLIC_URL:-}
+    volumes:
+      - lernseiten-daten:/data
+
+volumes:
+  lernseiten-daten:

@@ -2,6 +2,7 @@
 """Lernseiten: Aufgabenblätter als Webseiten, mit Benutzern, Teilen und MCP-Zugang.
 
 Start lokal:   python3 server.py            ->  http://127.0.0.1:8770
+Öffentlich:    docker compose --profile cloudflare up -d --build   (siehe README)
 Start Docker:  docker compose up -d --build
 
   /login            anmelden oder registrieren
@@ -11,6 +12,8 @@ Start Docker:  docker compose up -d --build
   /mcp              MCP-Endpunkt (Streamable HTTP), Token: <passwort>_<username>
 
 Umgebungsvariablen: HOST, PORT, PUBLIC_URL, DATEN_DIR, REGISTRIERUNG (offen|aus), TRUST_PROXY (0|1), BEISPIEL (1|0)
+Ohne PUBLIC_URL wird die Adresse aus der Anfrage genommen (Host, bei TRUST_PROXY auch X-Forwarded-Proto/CF-Visitor),
+also funktioniert die Seite auch hinter Cloudflare Tunnel oder einem anderen Proxy unter jeder Domain.
 
 Daten (DATEN_DIR):
   nutzer.json                       Benutzer (PBKDF2-Hashes)
@@ -44,13 +47,17 @@ NUTZER_DATEI = DATEN / "nutzer.json"
 GEHEIM_DATEI = DATEN / ".geheim"
 HOST = os.environ.get("HOST", "127.0.0.1")
 PORT = int(os.environ.get("PORT", "8770"))
-PUBLIC_URL = (os.environ.get("PUBLIC_URL") or f"http://127.0.0.1:{PORT}").rstrip("/")
+PUBLIC_URL = (os.environ.get("PUBLIC_URL") or "").strip().rstrip("/")
 REGISTRIERUNG = os.environ.get("REGISTRIERUNG", "offen").lower() not in ("aus", "0", "false", "nein")
 TRUST_PROXY = os.environ.get("TRUST_PROXY", "0").lower() in ("1", "true", "ja")
 BEISPIEL = os.environ.get("BEISPIEL", "1").lower() not in ("0", "false", "nein")
-SECURE_COOKIE = PUBLIC_URL.startswith("https://")
-_pu = urlsplit(PUBLIC_URL)
-ALLOWED_ORIGINS = {f"{_pu.scheme}://{_pu.netloc}", f"http://127.0.0.1:{PORT}", f"http://localhost:{PORT}"}
+HOST_RE = re.compile(r"^[A-Za-z0-9.\-]+(:\d{1,5})?$|^\[[0-9A-Fa-f:.]+\](:\d{1,5})?$")
+_ANFRAGE = threading.local()
+
+
+def base_url():
+    """Öffentliche Adresse: PUBLIC_URL, sonst aus der laufenden Anfrage, sonst lokal."""
+    return PUBLIC_URL or getattr(_ANFRAGE, "base", "") or f"http://127.0.0.1:{PORT}"
 MAX_BODY = 4_000_000
 SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,40}$")
 USER_RE = re.compile(r"^[a-z0-9][a-z0-9-]{1,23}$")
@@ -491,7 +498,7 @@ def blatt_import(user, markdown, anhang="", save=False, overwrite=False, sichtba
         exists = (BLAETTER / f"{slug}.md").exists()
         meta = meta_lesen(slug) if exists else None
         info = {"ok": True, "slug": slug, "title": b["title"], "pages": len(b["pages"]), "tasks": b["tasks"],
-                "exists": exists, "anhang": b["anhang_name"], "url": f"{PUBLIC_URL}/{slug}"}
+                "exists": exists, "anhang": b["anhang_name"], "url": f"{base_url()}/{slug}"}
         if exists and meta["owner"] != user:
             return {**info, "ok": False, "fremd": True,
                     "error": f"Der slug „{slug}“ ist schon vergeben. Bitte einen anderen wählen."}
@@ -633,7 +640,7 @@ def uebersicht(user):
         item = {"slug": slug, "title": b["title"], "subtitle": b["subtitle"], "beschreibung": b["beschreibung"],
                 "owner": meta["owner"], "sichtbarkeit": meta["sichtbarkeit"], "tasks": b["tasks"],
                 "done": count_done(b, saved.get("answers", {})), "saved": saved.get("saved", ""),
-                "url": f"{PUBLIC_URL}/{slug}", "mtime": e["file"].stat().st_mtime}
+                "url": f"{base_url()}/{slug}", "mtime": e["file"].stat().st_mtime}
         if meta["owner"] == user:
             item["geteilt"] = meta["geteilt"]
             item["empfaenger"] = []
@@ -759,7 +766,7 @@ def sitzung_nutzer(cookie_header):
 
 def cookie_header(value, max_age):
     c = f"{COOKIE}={value}; Path=/; Max-Age={max_age}; HttpOnly; SameSite=Lax"
-    return c + "; Secure" if SECURE_COOKIE else c
+    return c + "; Secure" if base_url().startswith("https://") else c
 
 
 # ---------------------------------------------------------------- Seiten
@@ -791,9 +798,9 @@ def page_start(user):
 
 
 def page_einstellungen(user):
-    data = {"format": (VORLAGE / "format.md").read_text(encoding="utf-8"), "user": user, "public": PUBLIC_URL,
+    data = {"format": (VORLAGE / "format.md").read_text(encoding="utf-8"), "user": user, "public": base_url(),
             "regeln": Bereich(user).einstellungen().get("regeln", ""), "min": MIN_PASSWORT,
-            "mcp": f"{PUBLIC_URL}/mcp", "reserviert": sorted(RESERVED),
+            "mcp": f"{base_url()}/mcp", "reserviert": sorted(RESERVED),
             "eigene": [x["slug"] for x in uebersicht(user)["eigene"]]}
     return vorlage("einstellungen.html").replace("__DATA__", json_script(data))
 
@@ -866,7 +873,7 @@ def mcp_format(user):
             "{{INHALT}}": "nach Wunsch des Benutzers",
             "{{ERKLAERUNG}}": "Erklärungsseiten (`### Erklärung`) nur, wenn der Benutzer sie möchte.",
             "{{REGELN}}": Bereich(user).einstellungen().get("regeln") or DEFAULT_REGELN,
-            "{{ADRESSE}}": PUBLIC_URL}
+            "{{ADRESSE}}": base_url()}
     for k, v in repl.items():
         text = text.replace(k, v)
     return (text.rstrip() + "\n\n## Speichern\n\nÜbergib die komplette Datei als `markdown` an das Tool "
@@ -929,7 +936,7 @@ def mcp_handle(user, msg):
         return ok({"protocolVersion": want if want in MCP_VERSIONEN else MCP_VERSIONEN[0],
                    "capabilities": {"tools": {"listChanged": False}},
                    "serverInfo": {"name": "lernseiten", "version": "1.0"},
-                   "instructions": f"Lernseiten ({PUBLIC_URL}), angemeldet als {user}. Neue Blätter: erst "
+                   "instructions": f"Lernseiten ({base_url()}), angemeldet als {user}. Neue Blätter: erst "
                                    f"format_anleitung lesen, dann blatt_speichern. Teilen: blatt_freigeben. "
                                    f"Ergebnisse: antworten_lesen."})
     if method == "ping":
@@ -959,9 +966,32 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
     def client_ip(self):
-        if TRUST_PROXY and self.headers.get("X-Forwarded-For"):
-            return self.headers["X-Forwarded-For"].split(",")[0].strip()
+        if TRUST_PROXY:
+            if self.headers.get("CF-Connecting-IP"):
+                return self.headers["CF-Connecting-IP"].strip()
+            if self.headers.get("X-Forwarded-For"):
+                return self.headers["X-Forwarded-For"].split(",")[0].strip()
         return self.client_address[0]
+
+    def setze_basis(self):
+        """Merkt sich für diese Anfrage die öffentliche Adresse (für Links, Cookies und die Origin-Prüfung)."""
+        host = (self.headers.get("X-Forwarded-Host") if TRUST_PROXY else None) or self.headers.get("Host") or ""
+        host = host.split(",")[0].strip()
+        if not HOST_RE.match(host):
+            host = f"127.0.0.1:{PORT}"
+        https = TRUST_PROXY and ("https" in self.headers.get("X-Forwarded-Proto", "").lower()
+                                 or '"https"' in self.headers.get("CF-Visitor", "").lower())
+        _ANFRAGE.base = f"{'https' if https else 'http'}://{host}"
+        _ANFRAGE.host = host.lower()
+
+    def origin_ok(self):
+        origin = self.headers.get("Origin")
+        if not origin:
+            return True
+        erlaubt = {_ANFRAGE.host, f"127.0.0.1:{PORT}", f"localhost:{PORT}"}
+        if PUBLIC_URL:
+            erlaubt.add(urlsplit(PUBLIC_URL).netloc.lower())
+        return urlsplit(origin).netloc.lower() in erlaubt
 
     def send(self, code, body, ctype="application/json; charset=utf-8", headers=None):
         data = body.encode("utf-8") if isinstance(body, str) else body
@@ -987,6 +1017,7 @@ class Handler(BaseHTTPRequestHandler):
         return sitzung_nutzer(self.headers.get("Cookie"))
 
     def do_GET(self):
+        self.setze_basis()
         path = self.path.split("?", 1)[0].split("#", 1)[0]
         if path == "/favicon.ico":
             return self.send(204, b"", "image/x-icon")
@@ -1018,8 +1049,7 @@ class Handler(BaseHTTPRequestHandler):
         self.page(f"<p>Kein Blatt „{esc(slug)}“.</p><p><a href=\"/\">Zur Übersicht</a></p>", 404)
 
     def read_body(self):
-        origin = self.headers.get("Origin")
-        if origin and origin not in ALLOWED_ORIGINS:
+        if not self.origin_ok():
             raise PermissionError
         if "application/json" not in self.headers.get("Content-Type", ""):
             raise ValueError("content-type")
@@ -1032,6 +1062,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send(405, '{"error": "nicht unterstützt"}', headers={"Allow": "POST"})
 
     def do_POST(self):
+        self.setze_basis()
         path = self.path.split("?", 1)[0]
         try:
             payload = self.read_body()
@@ -1163,5 +1194,6 @@ if __name__ == "__main__":
         d.mkdir(parents=True, exist_ok=True)
     GEHEIM = geheimnis()
     beispiel_anlegen()
-    print(f"Lernseiten auf {HOST}:{PORT} · öffentlich: {PUBLIC_URL} · MCP: {PUBLIC_URL}/mcp · Daten: {DATEN}", flush=True)
+    print(f"Lernseiten auf {HOST}:{PORT} · öffentlich: {PUBLIC_URL or 'Adresse aus der Anfrage'} · "
+          f"Proxy-Header: {'ja' if TRUST_PROXY else 'nein'} · Daten: {DATEN}", flush=True)
     ThreadingHTTPServer((HOST, PORT), Handler).serve_forever()

@@ -4,7 +4,7 @@ services:
     image: lernseiten:latest
     restart: unless-stopped
     environment:
-      PUBLIC_URL: ${PUBLIC_URL:-http://127.0.0.1:8770}
+      PUBLIC_URL: ${PUBLIC_URL:-}
       REGISTRIERUNG: ${REGISTRIERUNG:-offen}
       TRUST_PROXY: ${TRUST_PROXY:-0}
       BEISPIEL: ${BEISPIEL:-1}
@@ -13,8 +13,19 @@ services:
     volumes:
       - daten:/data
 
-  # HTTPS mit eigenem Domainnamen: DOMAIN in .env setzen, dann
-  #   docker compose --profile https up -d
+  # Öffentlich über Cloudflare Tunnel (keine offenen Ports nötig):
+  #   CLOUDFLARE_TUNNEL_TOKEN in .env, dann  docker compose --profile cloudflare up -d --build
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    profiles: ["cloudflare"]
+    restart: unless-stopped
+    command: tunnel --no-autoupdate run
+    environment:
+      TUNNEL_TOKEN: ${CLOUDFLARE_TUNNEL_TOKEN:-}
+    depends_on: [lernseiten]
+
+  # Eigener Server mit eigener Domain und Let's-Encrypt-Zertifikat:
+  #   DOMAIN in .env, dann  docker compose --profile https up -d --build
   caddy:
     image: caddy:2-alpine
     profiles: ["https"]
