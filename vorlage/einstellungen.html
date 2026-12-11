@@ -15,6 +15,8 @@ __CSS__
   border-radius: 10px; padding: 12px 90px 12px 14px; font-family: var(--mono); font-size: 12.5px; margin: 6px 0 0; }
 .snip .btn { position: absolute; top: 8px; right: 8px; padding: 3px 10px; font-size: 12.5px; }
 .say { margin: 10px 0 0; padding-left: 20px; }
+.keyrow { display: flex; gap: 8px; margin-top: 12px; }
+.keyrow input { flex: 1; min-width: 0; }
 .steps { margin: 6px 0 0; padding-left: 20px; }
 .steps li { margin: 6px 0; }
 .say li { margin: 4px 0; }
@@ -37,10 +39,13 @@ code { font-family: var(--mono); font-size: 13px; color: var(--c-f); }
     und dir bei Blättern helfen, die dir andere geschickt haben. Jeder Benutzer hat seinen eigenen Zugang.</p>
 
   <section class="card step">
-    <h2>1. Passwort eingeben</h2>
-    <p class="small muted" style="margin:6px 0 0">Der Zugang ist <code>dein-passwort_<span id="uname"></span></code>. Das Passwort bleibt in diesem Browser
-      und wird nur in die Befehle unten eingesetzt. Wer den Zugang hat, kann in deinem Namen handeln: nicht weitergeben.</p>
-    <input type="password" id="mcppw" autocomplete="off" placeholder="dein Passwort" style="margin-top:12px">
+    <h2>1. Dein KI-Schlüssel</h2>
+    <p class="small muted" style="margin:6px 0 0">Damit meldet sich deine KI an. Er ist fest gespeichert, auf jedem Gerät derselbe und unabhängig
+      von deinem Login-Passwort. Wer ihn hat, kann in deinem Namen handeln: nicht weitergeben. Ändern macht alte Verbindungen ungültig.</p>
+    <p class="small warn-line" id="keinkey" hidden style="margin:8px 0 0">Noch kein Schlüssel festgelegt: bis dahin gilt dein Login-Passwort. Vorschlag unten, einfach speichern.</p>
+    <div class="keyrow"><input type="text" id="kikey" class="mono" autocomplete="off" spellcheck="false" maxlength="100">
+      <button class="btn primary" id="keysave">Speichern</button><button class="btn" id="keyrand">Neu erzeugen</button></div>
+    <div class="small" id="keymsg" style="margin-top:8px"></div>
   </section>
 
   <section class="card step">
@@ -79,11 +84,27 @@ code { font-family: var(--mono); font-size: 13px; color: var(--c-f); }
     </ul>
   </section>
 
+  <section class="card step" id="lernstand">
+    <h2>Nur Lernstand (optional)</h2>
+    <p class="small muted" style="margin:6px 0 0">Der <a href="/lernstand">Lernstand</a> hält pro Fach fest, was du kannst und was nicht, dazu eine
+      allgemeine Notiz. Diese Verbindung gibt der KI nur den Lernstand, ganz ohne Blätter: zum Beispiel wenn du im Chat lernst und danach den
+      Stand eintragen lassen willst. <span id="lsan"></span></p>
+    <label>Claude.ai, Claude Desktop oder ChatGPT: als eigenen Connector (Name z. B. <code>Lernstand</code>) diese URL eintragen</label>
+    <div class="snip"><pre id="s-lsurl"></pre><button class="btn" data-copy="s-lsurl">Kopieren</button></div>
+    <label>Claude Code (Terminal)</label>
+    <div class="snip"><pre id="s-lscc"></pre><button class="btn" data-copy="s-lscc">Kopieren</button></div>
+    <ul class="say small">
+      <li><q>Trag in meinen Lernstand ein, dass ich bei Datenbanken Trigger jetzt kann, aber GROUP BY noch wackelt.</q></li>
+      <li><q>Aktualisiere meinen Lernstand mit dem, was in dieser Sitzung rauskam.</q></li>
+      <li><q>Was sollte ich in Statistik als Nächstes üben?</q></li>
+      <li><q>Schreib in meine allgemeine Notiz: Klausurphase bis 20.12., Datenbanken zuerst.</q></li>
+    </ul>
+  </section>
   <h1 style="margin-top:38px">Konto</h1>
   <p class="lead">Angemeldet als <b id="uname2"></b>.</p>
   <section class="card step">
     <h2>Passwort ändern</h2>
-    <p class="small muted" style="margin:6px 0 0">Danach gilt auch ein neuer KI-Zugang: in der KI neu eintragen.</p>
+    <p class="small muted" style="margin:6px 0 0" id="pwhint"></p>
     <div class="row">
       <div><label for="pwalt">Bisheriges Passwort</label><input type="password" id="pwalt" autocomplete="current-password"></div>
       <div><label for="pwneu">Neues Passwort</label><input type="password" id="pwneu" autocomplete="new-password"></div>
@@ -110,11 +131,23 @@ code { font-family: var(--mono); font-size: 13px; color: var(--c-f); }
       document.body.removeChild(ta);
     });
   }
-  $('#uname').textContent = D.user;
   $('#uname2').textContent = D.user;
+  $('#lsan').textContent = D.lernstand
+    ? 'Der Lernstand ist bei dir eingeschaltet: die Lernseiten-Verbindung oben kann ihn schon, du brauchst diese nicht zusätzlich.'
+    : 'Die Lernseiten-Verbindung oben bekommt den Lernstand erst, wenn du ihn auf der Lernstand-Seite einschaltest.';
+  function pwhint() {
+    $('#pwhint').textContent = D.schluessel ? 'Der KI-Schlüssel bleibt dabei gleich.'
+      : 'Solange kein KI-Schlüssel festgelegt ist, gilt das neue Passwort auch für die KI.';
+  }
+  function keyUi() {
+    $('#keinkey').hidden = !!D.schluessel;
+    $('#kikey').value = D.schluessel || D.vorschlag;
+    pwhint();
+  }
   function snippets() {
-    var pw = $('#mcppw').value || 'DEIN-PASSWORT';
-    var token = pw + '_' + D.user;
+    var token = (D.schluessel || 'DEIN-SCHLUESSEL') + '_' + D.user;
+    $('#s-lsurl').textContent = D.mcp_ls + '?token=' + encodeURIComponent(token);
+    $('#s-lscc').textContent = 'claude mcp add --transport http --scope user lernstand ' + D.mcp_ls + ' --header "Authorization: Bearer ' + token + '"';
     $('#s-url').textContent = D.mcp + '?token=' + encodeURIComponent(token);
     $('#s-gpt').textContent = $('#s-url').textContent;
     $('#s-cc').textContent = 'claude mcp add --transport http --scope user lernseiten ' + D.mcp + ' --header "Authorization: Bearer ' + token + '"';
@@ -123,11 +156,31 @@ code { font-family: var(--mono); font-size: 13px; color: var(--c-f); }
       command: 'python3', args: ['/pfad/zu/lernseiten/mcp_stdio.py'],
       env: { LERNSEITEN_URL: D.mcp, LERNSEITEN_TOKEN: token } } } }, null, 2);
   }
-  $('#mcppw').addEventListener('input', snippets);
+  function keySave(body) {
+    post('/api/ki-schluessel', body).then(function (r) {
+      $('#keymsg').className = 'small ' + (r.ok ? 'ok-line' : 'bad-line');
+      if (!r.ok) { $('#keymsg').textContent = r.error; return; }
+      var war = D.schluessel;
+      D.schluessel = r.schluessel;
+      keyUi(); snippets();
+      $('#keymsg').textContent = 'Gespeichert ✓' + (war !== r.schluessel ? ' Bestehende Verbindungen in der KI mit der neuen URL bzw. dem neuen Befehl unten aktualisieren.' : '');
+    });
+  }
+  $('#keysave').addEventListener('click', function () { keySave({ schluessel: $('#kikey').value }); });
+  $('#keyrand').addEventListener('click', function () {
+    if (D.schluessel && !confirm('Neuen Schlüssel erzeugen? Der alte gilt dann nicht mehr.')) return;
+    keySave({ zufaellig: true });
+  });
+  $('#kikey').addEventListener('input', function () {
+    var dirty = $('#kikey').value !== (D.schluessel || '');
+    $('#keymsg').className = 'small warn-line';
+    $('#keymsg').textContent = dirty ? 'Noch nicht gespeichert: die Befehle unten nutzen den gespeicherten Schlüssel.' : '';
+  });
+  keyUi();
   snippets();
   document.querySelectorAll('[data-copy]').forEach(function (b) {
     b.addEventListener('click', function () {
-      if (!$('#mcppw').value) { $('#mcppw').focus(); b.textContent = 'Erst Passwort'; setTimeout(function () { b.textContent = 'Kopieren'; }, 1800); return; }
+      if (!D.schluessel) { $('#kikey').focus(); b.textContent = 'Erst Schlüssel speichern'; setTimeout(function () { b.textContent = 'Kopieren'; }, 1800); return; }
       copyText(document.getElementById(b.dataset.copy).textContent).then(function () {
         b.textContent = 'Kopiert ✓'; setTimeout(function () { b.textContent = 'Kopieren'; }, 2000);
       });

@@ -64,7 +64,7 @@ SLUG_RE = re.compile(rf"^{_SEG}(?:/{_SEG}){{0,3}}$")   # Unterseiten: kurs/blatt
 ANHANG_RE = re.compile(rf"^{_SEG}$")
 RESERVED_SEG = {"bearbeiten"}
 USER_RE = re.compile(r"^[a-z0-9][a-z0-9-]{1,23}$")
-RESERVED = {"api", "einstellungen", "login", "logout", "mcp", "neu", "static", "favicon.ico", "index.html", "robots.txt"}
+RESERVED = {"api", "einstellungen", "lernstand", "login", "logout", "mcp", "neu", "static", "favicon.ico", "index.html", "robots.txt"}
 RESERVED_USERS = {"system", "admin", "root"}
 COOKIE = "lernseite_sitzung"
 SITZUNG_TAGE = 30
@@ -243,6 +243,258 @@ class Bereich:
 
     def speichere_einstellungen(self, daten):
         atomic_write(self.einstellungen_datei, json.dumps(daten, ensure_ascii=False, indent=1))
+
+
+# ---------------------------------------------------------------- Lernstand (optional, wie der noodle tracker)
+
+LERNSTAND_MAX = 50000
+MODUL_RE = re.compile(r"^[^\x00-\x1f/]{1,80}$")
+ARTEN = {"meine": "meine", "mine": "meine", "ki": "ki", "ai": "ki"}
+
+
+class LernstandFehler(Exception):
+    pass
+
+
+def _ls_datei(user):
+    return NUTZER_DIR / user / "lernstand.json"
+
+
+def ls_laden(user):
+    d = read_json(_ls_datei(user), {})
+    if not isinstance(d, dict):
+        d = {}
+    d.setdefault("regeln", {})
+    d.setdefault("allgemein", {})
+    d.setdefault("module", {})
+    return d
+
+
+def ls_aktiv(user):
+    """Lernstand in Übersicht und Lernen-KI zeigen? Aus, bis der Benutzer ihn einschaltet oder etwas einträgt."""
+    return Bereich(user).einstellungen().get("lernstand") is True
+
+
+def ls_aktiv_setzen(user, an):
+    with LOCK:
+        b = Bereich(user)
+        e = b.einstellungen()
+        e["lernstand"] = bool(an)
+        b.speichere_einstellungen(e)
+    return {"ok": True, "aktiv": bool(an)}
+
+
+def _ls_name(name):
+    return " ".join(str(name or "").split())
+
+
+def _ls_key(d, name):
+    """Vorhandene Schreibweise wiederverwenden (Groß/Klein egal), damit sich Module nicht aufspalten."""
+    for k in d["module"]:
+        if k.lower() == name.lower():
+            return k
+    return None
+
+
+def _ls_note(entry, art):
+    n = entry.get(art) or {}
+    return {"text": n.get("text", ""), "t": n.get("t", ""), "v": n.get("v", 0)}
+
+
+def ls_lesen(user, modul=None):
+    d = ls_laden(user)
+    name = _ls_name(modul)
+    if not name:
+        entry, k = d["allgemein"], None
+    else:
+        k = _ls_key(d, name)
+        if k is None:
+            vorhanden = ", ".join(sorted(d["module"], key=str.lower)) or "noch keine"
+            raise LernstandFehler(f"Kein Modul „{name}“. Vorhanden: {vorhanden}. Neu anlegen: einfach hineinschreiben.")
+        entry = d["module"][k]
+    return {"modul": k, "meine": _ls_note(entry, "meine"), "ki": _ls_note(entry, "ki")}
+
+
+def _ls_schreiben_ende(user, d):
+    atomic_write(_ls_datei(user), json.dumps(d, ensure_ascii=False, indent=1))
+    b = Bereich(user)
+    e = b.einstellungen()
+    if "lernstand" not in e:          # erster Eintrag schaltet ein, solange der Benutzer nie entschieden hat
+        e["lernstand"] = True
+        b.speichere_einstellungen(e)
+
+
+def ls_schreiben(user, modul, art, text, v_alt=None):
+    """Ersetzt eine Notiz. Ohne modul: die allgemeine Notiz. v_alt: Stand, den der Schreiber kannte (Konflikt sonst)."""
+    art = ARTEN.get(str(art or "").strip().lower())
+    if not art:
+        raise LernstandFehler("art muss „ki“ oder „meine“ sein.")
+    text = str(text or "").replace("\r\n", "\n")
+    if len(text) > LERNSTAND_MAX:
+        raise LernstandFehler(f"Zu lang (höchstens {LERNSTAND_MAX} Zeichen).")
+    name = _ls_name(modul)
+    if name and not MODUL_RE.match(name):
+        raise LernstandFehler("Modulname: 1–80 Zeichen, ohne /.")
+    with LOCK:
+        d = ls_laden(user)
+        if name:
+            k = _ls_key(d, name) or name
+            entry = d["module"].setdefault(k, {})
+        else:
+            k, entry = None, d["allgemein"]
+        alt = _ls_note(entry, art)
+        if v_alt is not None and int(v_alt or 0) != alt["v"]:
+            return {"ok": False, "konflikt": True, "modul": k, "art": art, "aktuell": alt,
+                    "error": "Inzwischen von woanders geändert."}
+        neu = {"text": text, "t": datetime.now().isoformat(timespec="seconds"), "v": alt["v"] + 1}
+        entry[art] = neu
+        _ls_schreiben_ende(user, d)
+    return {"ok": True, "modul": k, "art": art, **neu}
+
+
+def ls_regeln_setzen(user, text, v_alt=None):
+    text = str(text or "").replace("\r\n", "\n")[:LERNSTAND_MAX]
+    with LOCK:
+        d = ls_laden(user)
+        alt = {"text": "", "t": "", "v": 0, **d["regeln"]}
+        if v_alt is not None and int(v_alt or 0) != alt["v"]:
+            return {"ok": False, "konflikt": True, "aktuell": alt, "error": "Inzwischen von woanders geändert."}
+        d["regeln"] = {"text": text, "t": datetime.now().isoformat(timespec="seconds"), "v": alt["v"] + 1}
+        _ls_schreiben_ende(user, d)
+    return {"ok": True, **d["regeln"]}
+
+
+def ls_modul(user, aktion, modul, neuer_name=None):
+    name, neu = _ls_name(modul), _ls_name(neuer_name)
+    with LOCK:
+        d = ls_laden(user)
+        k = _ls_key(d, name) if name else None
+        if aktion == "neu":
+            if not MODUL_RE.match(name):
+                return {"ok": False, "error": "Modulname: 1–80 Zeichen, ohne /."}
+            if k:
+                return {"ok": False, "error": f"Das Modul „{k}“ gibt es schon."}
+            d["module"][name] = {}
+            k = name
+        elif k is None:
+            return {"ok": False, "error": f"Kein Modul „{name}“."}
+        elif aktion == "umbenennen":
+            if not MODUL_RE.match(neu):
+                return {"ok": False, "error": "Modulname: 1–80 Zeichen, ohne /."}
+            ziel = _ls_key(d, neu)
+            if ziel and ziel != k:
+                return {"ok": False, "error": f"Das Modul „{ziel}“ gibt es schon."}
+            d["module"] = {(neu if m == k else m): v for m, v in d["module"].items()}
+            k = neu
+        elif aktion == "loeschen":
+            d["module"].pop(k)
+        else:
+            return {"ok": False, "error": "Unbekannte Aktion."}
+        _ls_schreiben_ende(user, d)
+    return {"ok": True, "modul": k}
+
+
+def ls_uebersicht(user, mit_text=True):
+    d = ls_laden(user)
+    def notiz(entry, art):
+        n = _ls_note(entry, art)
+        return n if mit_text else {"t": n["t"], "leer": not n["text"].strip()}
+    module = [{"name": k, "meine": notiz(v, "meine"), "ki": notiz(v, "ki")}
+              for k, v in sorted(d["module"].items(), key=lambda kv: kv[0].lower())]
+    return {"aktiv": ls_aktiv(user), "regeln": {"text": "", "t": "", "v": 0, **d["regeln"]},
+            "allgemein": {"meine": _ls_note(d["allgemein"], "meine"), "ki": _ls_note(d["allgemein"], "ki")},
+            "module": module}
+
+
+def lernstand_anleitung(user):
+    return (f"Lernstand von „{user}“: was er in jedem Modul (Fach) kann und was nicht. Pro Modul zwei Notizen, "
+            f"dazu eine allgemeine Notiz (ohne modul) und Regeln. Nur Markdown, keine Punkte, keine Historie.\n"
+            f"1) lernstand_start zuerst, jedes Mal: Regeln, allgemeine Notiz, Module. Die Regeln sind die Anweisung "
+            f"des Benutzers (wie streng, was „kann ich“ heißt, wie die KI-Notiz aussehen soll) und gehen allem hier vor.\n"
+            f"2) „meine“ schreibt der Benutzer: seine Einschätzung in seinen Worten. Ernst nehmen; schreiben nur mit "
+            f"Text, den er wörtlich vorgibt oder diktiert, nie umformulieren. Widerspricht sie der KI-Notiz, sag es ihm.\n"
+            f"3) „ki“ ist deine Notiz: was du aus der Arbeit mit ihm schließt. Aktuell halten: lernstand_lesen, Änderung "
+            f"einarbeiten (was weiter stimmt, bleibt; Themen zwischen „sitzt“ und „wackelt“ verschieben), ganze Notiz mit "
+            f"lernstand_schreiben zurück (Schreiben ersetzt). Ohne Regeln dieser Aufbau: „## Sitzt“, „## Wackelt / geht "
+            f"oft schief“, „## Als Nächstes üben“, je Punkt mit kurzem Beleg. Aus Belegen schreiben (gelöste Aufgaben, "
+            f"Fehler, Fragen), nicht raten; kurz und konkret; in der Sprache des Benutzers.\n"
+            f"Allgemeine Notiz (modul weglassen): was für alle Fächer gilt, z. B. Prüfungsphase, Prioritäten, wie er "
+            f"lernt. Modulnamen: immer dieselbe Schreibweise, vorhandene aus lernstand_start wiederverwenden. Module "
+            f"löschen oder Regeln ändern nur auf ausdrücklichen Wunsch. Am Ende einer Lernsitzung anbieten, die "
+            f"KI-Notiz des Moduls zu aktualisieren. Webseite: {base_url()}/lernstand")
+
+
+MODUL_PROP = {"type": "string", "description": "Modul (Fach), freier Name, z. B. „Datenbanken“. Weglassen = allgemeine Notiz. "
+                                               "Vorhandene Schreibweise wiederverwenden (Groß/Klein egal)."}
+LERNSTAND_TOOLS = [
+    {"name": "lernstand_start",
+     "description": "ZUERST aufrufen, jedes Mal: Regeln des Benutzers, allgemeine Notiz (beide Arten) und alle Module "
+                    "mit Datum der letzten Änderung.",
+     "inputSchema": {"type": "object", "properties": {}}},
+    {"name": "lernstand_lesen",
+     "description": "Beide Notizen eines Moduls (meine = vom Benutzer, ki = deine), mit Stand. Ohne modul: die allgemeine Notiz.",
+     "inputSchema": {"type": "object", "properties": {"modul": MODUL_PROP}}},
+    {"name": "lernstand_schreiben",
+     "description": "Ersetzt eine Notiz komplett (vorher lesen und die Änderung einarbeiten). art=\"ki\": deine Notiz. "
+                    "art=\"meine\": nur mit Text, den der Benutzer wörtlich vorgibt. Ein neues Modul entsteht beim "
+                    "ersten Schreiben. Ohne modul: allgemeine Notiz.",
+     "inputSchema": {"type": "object", "properties": {
+         "modul": MODUL_PROP,
+         "art": {"type": "string", "enum": ["ki", "meine"]},
+         "markdown": {"type": "string", "description": "Die ganze Notiz als Markdown."}},
+         "required": ["art", "markdown"]}},
+    {"name": "lernstand_regeln_setzen",
+     "description": "Ersetzt die Regeln (wie die KI den Lernstand führen soll). Nur mit Text des Benutzers; vorher "
+                    "lernstand_start lesen und das Ganze zurückschicken.",
+     "inputSchema": {"type": "object", "properties": {"markdown": {"type": "string"}}, "required": ["markdown"]}},
+    {"name": "lernstand_modul_umbenennen",
+     "description": "Benennt ein Modul um (z. B. um zwei Schreibweisen zu vereinheitlichen).",
+     "inputSchema": {"type": "object", "properties": {"modul": MODUL_PROP, "neuer_name": {"type": "string"}},
+                     "required": ["modul", "neuer_name"]}},
+    {"name": "lernstand_modul_loeschen",
+     "description": "Löscht ein Modul mit beiden Notizen. Nur auf ausdrücklichen Wunsch des Benutzers.",
+     "inputSchema": {"type": "object", "properties": {"modul": MODUL_PROP}, "required": ["modul"]}},
+]
+for _t in LERNSTAND_TOOLS:
+    _t["annotations"] = {"readOnlyHint": _t["name"] in ("lernstand_start", "lernstand_lesen"),
+                         "destructiveHint": _t["name"] == "lernstand_modul_loeschen", "openWorldHint": False}
+LERNSTAND_NAMEN = {t["name"] for t in LERNSTAND_TOOLS}
+
+
+def ls_mcp_call(user, name, args):
+    j = lambda o: json.dumps(o, ensure_ascii=False, indent=1)
+    try:
+        if name == "lernstand_start":
+            u = ls_uebersicht(user)
+            return j({"benutzer": user, "regeln": u["regeln"]["text"] or "(keine Regeln: Standard aus der Anleitung)",
+                      "allgemein": {"meine": u["allgemein"]["meine"]["text"], "ki": u["allgemein"]["ki"]["text"]},
+                      "module": [{"name": m["name"], "meine_geaendert": m["meine"]["t"] or "nie",
+                                  "ki_geaendert": m["ki"]["t"] or "nie"} for m in u["module"]]}), False
+        if name == "lernstand_lesen":
+            r = ls_lesen(user, args.get("modul"))
+            return j({"modul": r["modul"] or "(allgemein)",
+                      "meine": r["meine"]["text"] or "(leer)", "meine_geaendert": r["meine"]["t"] or "nie",
+                      "ki": r["ki"]["text"] or "(leer)", "ki_geaendert": r["ki"]["t"] or "nie"}), False
+        if name == "lernstand_schreiben":
+            r = ls_schreiben(user, args.get("modul"), args.get("art"), args.get("markdown", ""))
+            return j({**r, "modul": r["modul"] or "(allgemein)"}), not r["ok"]
+        if name == "lernstand_regeln_setzen":
+            r = ls_regeln_setzen(user, args.get("markdown", ""))
+            return j({"ok": r["ok"], "t": r.get("t")}), not r["ok"]
+        if name == "lernstand_modul_umbenennen":
+            r = ls_modul(user, "umbenennen", args.get("modul"), args.get("neuer_name"))
+            return j(r), not r["ok"]
+        if name == "lernstand_modul_loeschen":
+            r = ls_modul(user, "loeschen", args.get("modul"))
+            return j(r), not r["ok"]
+    except LernstandFehler as e:
+        return str(e), True
+    raise KeyError(name)
+
+
+def page_lernstand(user):
+    return vorlage("lernstand.html").replace("__DATA__", json_script({**ls_uebersicht(user), "user": user,
+                                                                      "public": base_url()}))
 
 
 # ---------------------------------------------------------------- Blatt einlesen
@@ -1018,14 +1270,37 @@ def passwort_ok(user, pw):
 _TOKEN_CACHE = {}
 
 
+KI_RE = re.compile(r"^[\x21-\x7e]{1,100}$")   # sichtbare ASCII-Zeichen, kein Leerzeichen
+
+
+def ki_schluessel(user):
+    return (lade_nutzer().get(user) or {}).get("ki", "")
+
+
+def ki_schluessel_setzen(user, schluessel=None):
+    """Fester KI-Schlüssel des Benutzers (unabhängig vom Login-Passwort). None = zufällig erzeugen."""
+    schluessel = secrets.token_urlsafe(18) if schluessel is None else str(schluessel).strip()
+    if not KI_RE.match(schluessel):
+        return {"ok": False, "error": "KI-Schlüssel: 1–100 Zeichen, keine Leerzeichen, keine Umlaute."}
+    with LOCK:
+        nutzer = lade_nutzer()
+        nutzer[user]["ki"] = schluessel
+        atomic_write(NUTZER_DATEI, json.dumps(nutzer, indent=1))
+    _TOKEN_CACHE.clear()
+    return {"ok": True, "schluessel": schluessel}
+
+
 def token_nutzer(token):
-    """MCP-Token im Format <passwort>_<username> prüfen. Liefert den Benutzernamen oder None."""
+    """MCP-Token <schlüssel>_<username> prüfen. Ist kein KI-Schlüssel gesetzt, gilt das Login-Passwort.
+    Liefert den Benutzernamen oder None."""
     if "_" not in token:
         return None
     pw, user = token.rsplit("_", 1)
     n = lade_nutzer().get(user)
     if not n or not pw:
         return None
+    if n.get("ki"):
+        return user if secrets.compare_digest(pw.encode("utf-8"), n["ki"].encode("utf-8")) else None
     key = hashlib.sha256(token.encode("utf-8")).hexdigest()
     if _TOKEN_CACHE.get(key) == n["hash"]:
         return user
@@ -1115,7 +1390,7 @@ def page_blatt(user, e):
 
 def page_start(user, bereich=None):
     return vorlage("start.html").replace("__DATA__", json_script({**uebersicht(user, bereich), "user": user,
-                                                                  "bereich": bereich}))
+                                                                  "bereich": bereich, "lernstand": ls_aktiv(user)}))
 
 
 def page_neu(user):
@@ -1126,7 +1401,9 @@ def page_neu(user):
 
 
 def page_einstellungen(user):
-    data = {"user": user, "public": base_url(), "min": MIN_PASSWORT, "mcp": f"{base_url()}/mcp"}
+    data = {"user": user, "public": base_url(), "min": MIN_PASSWORT, "mcp": f"{base_url()}/mcp",
+            "mcp_ls": f"{base_url()}/lernstand/mcp", "schluessel": ki_schluessel(user),
+            "vorschlag": secrets.token_urlsafe(18), "lernstand": ls_aktiv(user)}
     return vorlage("einstellungen.html").replace("__DATA__", json_script(data))
 
 
@@ -1372,8 +1649,9 @@ def mcp_call(user, name, args):
     raise KeyError(name)
 
 
-def mcp_handle(user, msg):
-    """Beantwortet eine JSON-RPC-Nachricht. None bei Benachrichtigungen."""
+def mcp_handle(user, msg, nur_lernstand=False):
+    """Beantwortet eine JSON-RPC-Nachricht. None bei Benachrichtigungen.
+    nur_lernstand: Verbindung über /lernstand/mcp, nur die Lernstand-Tools (geht auch ohne Blätter)."""
     if not isinstance(msg, dict) or msg.get("jsonrpc") != "2.0" or "method" not in msg:
         return {"jsonrpc": "2.0", "id": None, "error": {"code": -32600, "message": "Invalid Request"}}
     if "id" not in msg:
@@ -1386,20 +1664,35 @@ def mcp_handle(user, msg):
     def err(code, text):
         return {"jsonrpc": "2.0", "id": mid, "error": {"code": code, "message": text}}
 
+    mit_ls = nur_lernstand or ls_aktiv(user)
     if method == "initialize":
         want = params.get("protocolVersion")
+        if nur_lernstand:
+            info, anleitung = {"name": "lernstand", "version": "1.0"}, lernstand_anleitung(user)
+        else:
+            info = {"name": "lernseiten", "version": "1.0"}
+            anleitung = mcp_anleitung(user) + (
+                "\n\nLERNSTAND (eingeschaltet): " + lernstand_anleitung(user) + "\nNach dem Korrigieren von Antworten "
+                "anbieten, die KI-Notiz des passenden Moduls zu aktualisieren; die Antworten sind Belege." if mit_ls else "")
         return ok({"protocolVersion": want if want in MCP_VERSIONEN else MCP_VERSIONEN[0],
                    "capabilities": {"tools": {"listChanged": False}},
-                   "serverInfo": {"name": "lernseiten", "version": "1.0"},
-                   "instructions": mcp_anleitung(user)})
+                   "serverInfo": info, "instructions": anleitung})
     if method == "ping":
         return ok({})
     if method == "tools/list":
-        return ok({"tools": MCP_TOOLS})
+        return ok({"tools": LERNSTAND_TOOLS if nur_lernstand else MCP_TOOLS + (LERNSTAND_TOOLS if mit_ls else [])})
     if method == "tools/call":
         name, args = params.get("name"), params.get("arguments") or {}
+        args = args if isinstance(args, dict) else {}
         try:
-            text, is_error = mcp_call(user, name, args if isinstance(args, dict) else {})
+            if name in LERNSTAND_NAMEN:
+                if not mit_ls:
+                    raise KeyError(name)
+                text, is_error = ls_mcp_call(user, name, args)
+            elif nur_lernstand:
+                raise KeyError(name)
+            else:
+                text, is_error = mcp_call(user, name, args)
         except KeyError:
             return err(-32602, f"Unbekanntes Tool: {name}")
         return ok({"content": [{"type": "text", "text": text}], "isError": is_error})
@@ -1476,7 +1769,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(204, b"", "image/x-icon")
         if path == "/robots.txt":
             return self.send(200, "User-agent: *\nDisallow: /\n", "text/plain; charset=utf-8")
-        if path == "/mcp":
+        if path in ("/mcp", "/lernstand/mcp"):
             return self.send(405, '{"error": "nur POST"}', headers={"Allow": "POST"})
         user = self.user()
         if path.rstrip("/") == "/login":
@@ -1494,6 +1787,10 @@ class Handler(BaseHTTPRequestHandler):
             return self.page(page_neu(user))
         if path == "/api/benutzer":
             return self.send_json(200, {"benutzer": alle_benutzer()})
+        if path.rstrip("/") == "/lernstand":
+            return self.page(page_lernstand(user))
+        if path == "/api/lernstand":
+            return self.send_json(200, ls_uebersicht(user))
         m = re.match(r"^/([a-z0-9/-]+?)/bearbeiten/?$", path)
         if m:
             e = blatt_laden(m.group(1)) if SLUG_RE.match(m.group(1)) else None
@@ -1535,14 +1832,14 @@ class Handler(BaseHTTPRequestHandler):
         self.setze_basis()
         path = self.path.split("?", 1)[0]
         try:
-            payload = self.read_body(origin_pruefen=path != "/mcp")
+            payload = self.read_body(origin_pruefen=path not in ("/mcp", "/lernstand/mcp"))
         except PermissionError:
             return self.send_json(403, {"error": "origin"})
         except Exception:
             return self.send_json(400, {"error": "bad request"})
 
-        if path == "/mcp":
-            return self.mcp(payload)
+        if path in ("/mcp", "/lernstand/mcp"):
+            return self.mcp(payload, nur_lernstand=path == "/lernstand/mcp")
         if not isinstance(payload, dict):
             return self.send_json(400, {"error": "bad request"})
         if path in ("/api/login", "/api/registrieren"):
@@ -1585,6 +1882,23 @@ class Handler(BaseHTTPRequestHandler):
             e["regeln"] = str(payload.get("regeln", ""))[:20000]
             b.speichere_einstellungen(e)
             return self.send_json(200, {"ok": True})
+        if path.startswith("/api/lernstand/"):
+            try:
+                if path == "/api/lernstand/notiz":
+                    return self.send_json(200, ls_schreiben(user, payload.get("modul"), payload.get("art"),
+                                                            payload.get("text", ""), payload.get("v")))
+                if path == "/api/lernstand/regeln":
+                    return self.send_json(200, ls_regeln_setzen(user, payload.get("text", ""), payload.get("v")))
+                if path == "/api/lernstand/modul":
+                    return self.send_json(200, ls_modul(user, str(payload.get("aktion", "")), payload.get("modul"),
+                                                        payload.get("neuer_name")))
+                if path == "/api/lernstand/aktiv":
+                    return self.send_json(200, ls_aktiv_setzen(user, bool(payload.get("an"))))
+            except LernstandFehler as e:
+                return self.send_json(200, {"ok": False, "error": str(e)})
+            return self.send_json(404, {"error": "unbekannt"})
+        if path == "/api/ki-schluessel":
+            return self.send_json(200, ki_schluessel_setzen(user, None if payload.get("zufaellig") else payload.get("schluessel", "")))
         if path == "/api/passwort":
             alt, neu = str(payload.get("alt", "")), str(payload.get("neu", ""))
             if not passwort_ok(user, alt):
@@ -1638,7 +1952,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_json(200, {"ok": True, "user": user},
                        {"Set-Cookie": cookie_header(sitzung_wert(user), SITZUNG_TAGE * 86400)})
 
-    def mcp(self, payload):
+    def mcp(self, payload, nur_lernstand=False):
         key = ("mcp", self.client_ip())
         if gesperrt(key, limit=20):
             return self.send_json(429, {"jsonrpc": "2.0", "id": None,
@@ -1654,9 +1968,9 @@ class Handler(BaseHTTPRequestHandler):
                                         "error": {"code": -32001, "message": "Token fehlt oder falsch (Format: passwort_username)."}},
                                   {"WWW-Authenticate": 'Bearer realm="lernseiten"'})
         if isinstance(payload, list):
-            replies = [r for r in (mcp_handle(user, m) for m in payload) if r is not None]
+            replies = [r for r in (mcp_handle(user, m, nur_lernstand) for m in payload) if r is not None]
             return self.send_json(200, replies) if replies else self.send(202, b"", "text/plain")
-        reply = mcp_handle(user, payload)
+        reply = mcp_handle(user, payload, nur_lernstand)
         if reply is None:
             return self.send(202, b"", "text/plain")
         self.send_json(200, reply)

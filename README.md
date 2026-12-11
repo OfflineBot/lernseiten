@@ -60,25 +60,25 @@ Die Daten liegen im Volume `lernseiten-daten` und bleiben bei neuen Deployments 
 
 Einmal hinzufügen, dann erledigt die KI alles selbst: Blatt schreiben, slug wählen, speichern, für dich, bestimmte Benutzer oder alle veröffentlichen, ändern, umbenennen, korrigieren. Beispiel: „Mach mir eine Probeklausur zu Normalverteilungen unter statistik-probe und schick sie an anna und ben.“
 
-Jeder Benutzer hat seinen eigenen Zugang: `<passwort>_<username>`. Die Seite **KI-Zugang** (`/einstellungen`) füllt alle Befehle damit aus.
+Jeder Benutzer hat seinen eigenen Zugang: `<ki-schlüssel>_<username>`. Den **KI-Schlüssel** legt man auf der Seite **KI-Zugang** (`/einstellungen`) fest oder lässt ihn erzeugen; er ist auf dem Server gespeichert, unabhängig vom Login-Passwort und jederzeit änderbar (alte Verbindungen werden dann ungültig). Solange keiner festgelegt ist, gilt das Login-Passwort. Die Seite füllt alle Befehle damit aus.
 
 **Claude Code**
 
 ```sh
 claude mcp add --transport http --scope user lernseiten https://lern.example.com/mcp \
-  --header "Authorization: Bearer meinpasswort_anna"
+  --header "Authorization: Bearer meinschluessel_anna"
 ```
 
-**Claude.ai und Claude Desktop**: Einstellungen → Connectors → Eigenen Connector hinzufügen, als URL `https://lern.example.com/mcp?token=meinpasswort_anna` (Token URL-kodiert). Der Link enthält das Passwort.
+**Claude.ai und Claude Desktop**: Einstellungen → Connectors → Eigenen Connector hinzufügen, als URL `https://lern.example.com/mcp?token=meinschluessel_anna` (Token URL-kodiert). Der Link enthält den Schlüssel.
 
-**ChatGPT** (Web): [chatgpt.com/plugins](https://chatgpt.com/plugins) → **+** → **Add custom MCP server** → Name `Lernseiten`, unter **Connection** die URL `https://lern.example.com/mcp?token=meinpasswort_anna` → Authentication **No authentication** → **I understand and want to continue** → **Create as a plugin** → installieren → im Chat `@Lernseiten`. Laut OpenAI nur im Browser und für ChatGPT Business, Enterprise und Edu.
+**ChatGPT** (Web): [chatgpt.com/plugins](https://chatgpt.com/plugins) → **+** → **Add custom MCP server** → Name `Lernseiten`, unter **Connection** die URL `https://lern.example.com/mcp?token=meinschluessel_anna` → Authentication **No authentication** → **I understand and want to continue** → **Create as a plugin** → installieren → im Chat `@Lernseiten`. Laut OpenAI nur im Browser und für ChatGPT Business, Enterprise und Edu.
 
 **Andere stdio-Clients**: Brücke `mcp_stdio.py`:
 
 ```json
 { "mcpServers": { "lernseiten": {
     "command": "python3", "args": ["/pfad/zu/lernseiten/mcp_stdio.py"],
-    "env": { "LERNSEITEN_URL": "https://lern.example.com/mcp", "LERNSEITEN_TOKEN": "meinpasswort_anna" } } } }
+    "env": { "LERNSEITEN_URL": "https://lern.example.com/mcp", "LERNSEITEN_TOKEN": "meinschluessel_anna" } } } }
 ```
 
 | Tool | Zweck |
@@ -96,6 +96,22 @@ claude mcp add --transport http --scope user lernseiten https://lern.example.com
 | `blatt_loeschen` | eigenes Blatt samt Antworten löschen |
 | `antworten_lesen` | Aufgaben mit Antworten zum Korrigieren (eigene oder die der Empfänger); ohne slug die eigenen Antworten aus allen Blättern, mit `kurs/` alle darunter |
 | `antworten_zuruecksetzen` | eigene Antworten löschen, um neu zu beginnen |
+
+## Lernstand (optional)
+
+Pro Benutzer, wie der noodle tracker: pro Modul (Fach) zwei Notizen, **meine** (eigene Einschätzung) und **ki** (was die KI aus der Arbeit schließt), dazu eine **allgemeine Notiz** und **Regeln** dafür, wie die KI den Lernstand führen soll. Seite: `/lernstand` (lesen, bearbeiten, Module anlegen, umbenennen, löschen; Änderungen der KI erscheinen beim Zurückkehren in den Tab).
+
+- **Unabhängig von den Blättern:** eigene MCP-Adresse `/lernstand/mcp` mit nur den Lernstand-Tools, gleicher Schlüssel. Geht auch, wenn man nie ein Blatt anlegt, z. B. für Lernen im Chat.
+- **Optional:** Ist der Lernstand eingeschaltet (Schalter auf `/lernstand`; der erste Eintrag schaltet ihn ein, solange man nie entschieden hat), erscheint er in der Übersicht und die normale Verbindung `/mcp` bekommt die Lernstand-Tools dazu. Aus: nur `/lernstand` und `/lernstand/mcp`.
+- Gleichzeitiges Bearbeiten (Webseite und KI) wird erkannt; nichts wird still überschrieben.
+
+| Tool | Zweck |
+|------|-------|
+| `lernstand_start` | Regeln, allgemeine Notiz und Module (zuerst aufrufen) |
+| `lernstand_lesen` | beide Notizen eines Moduls; ohne Modul die allgemeine |
+| `lernstand_schreiben` | Notiz ersetzen (`ki`, oder `meine` mit dem Text des Benutzers) |
+| `lernstand_regeln_setzen` | Regeln ersetzen |
+| `lernstand_modul_umbenennen`, `lernstand_modul_loeschen` | Module aufräumen |
 
 ## Format
 
@@ -147,7 +163,7 @@ Daten: `nutzer.json` (PBKDF2-Hashes), `blaetter/<slug>.md` + `.json` (Besitzer, 
 
 ## Sicherheit
 
-- Passwörter werden mit PBKDF2-SHA256 gespeichert. Der MCP-Token enthält das Passwort: hier kein Passwort verwenden, das woanders auch gilt.
+- Passwörter werden mit PBKDF2-SHA256 gespeichert. Der MCP-Token enthält den KI-Schlüssel (oder, solange keiner festgelegt ist, das Passwort).
 - Im Internet nur mit HTTPS betreiben (Profil `cloudflare` oder `https`). Nach dem Anlegen der Konten kann `REGISTRIERUNG=aus` gesetzt werden.
 - Mit `TRUST_PROXY=1` den Host-Port auf `127.0.0.1` lassen: Der Tunnel erreicht den Container über das Docker-Netz, und von außen kann niemand die Proxy-Header fälschen.
 - Fehlversuche beim Anmelden und bei MCP-Tokens werden pro IP gebremst (hinter Cloudflare über `CF-Connecting-IP`).
