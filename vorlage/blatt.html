@@ -336,7 +336,35 @@
   .field-head { display: flex; align-items: center; gap: 8px; margin: 14px 0 6px; }
   .answer-head + .field-head { margin-top: 2px; }
   .field-label { font-family: var(--mono); font-size: 13.5px; font-weight: 600; color: var(--text); }
-  .field-head .link { margin-left: auto; }
+  .field-head .full-btn, .answer-head .full-btn { margin-left: auto; }
+  .field-head .link + .link { margin-left: 12px; }
+  .full-btn { text-decoration: none; white-space: nowrap; }
+  .full-btn:hover { color: var(--accent); }
+
+  /* ---------- Vollbild-Editor (Fenster über der Seite) ---------- */
+  .full { position: fixed; inset: 0; z-index: 60; background: rgba(0, 0, 0, .55); display: flex; padding: 18px; }
+  .full-box { flex: 1; min-width: 0; display: flex; flex-direction: column; overflow: hidden;
+    background: var(--surface); border: 1px solid var(--border-strong); border-radius: 16px; box-shadow: var(--shadow); }
+  .full-head { display: flex; align-items: center; gap: 10px; padding: 10px 14px 10px 18px; border-bottom: 1px solid var(--border); }
+  .full-head b { font-size: 16px; }
+  .full-head .sp { flex: 1; }
+  .full-head .hint { font-size: 12.5px; color: var(--faint); }
+  .full-body { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(280px, 36%) minmax(0, 1fr); }
+  .full-q { overflow-y: auto; padding: 20px 24px; border-right: 1px solid var(--border); }
+  .full-q .title { font-size: 22px; }
+  .full.noq .full-body { grid-template-columns: minmax(0, 1fr); }
+  .full.noq .full-q { display: none; }
+  .full-body .editor { margin: 14px; min-height: 0; display: flex; flex-direction: column; }
+  .full-body textarea, .full-body textarea:focus { flex: 1; min-height: 0; max-height: none; height: auto; resize: none; }
+  .editor:not(.code) > .hl { display: none; }
+  body.full-open { overflow: hidden; }
+  @media (max-width: 800px) {
+    .full { padding: 0; }
+    .full-box { border-radius: 0; border: none; }
+    .full-body { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
+    .full-q { max-height: 32vh; border-right: none; border-bottom: 1px solid var(--border); padding: 14px 16px; }
+    .full-head .hint { display: none; }
+  }
   .answer.multi textarea { min-height: 76px; }
   .pill.part { border-color: var(--warm); color: var(--warm); }
 
@@ -436,6 +464,21 @@
     </div>
   </header>
   <nav class="nav" id="nav"></nav>
+  <div class="full" id="full" hidden>
+    <div class="full-box" role="dialog" aria-modal="true" aria-labelledby="fulltitle">
+      <div class="full-head">
+        <b id="fulltitle"></b><span class="chip" id="fulllang"></span><span class="sp"></span>
+        <span class="hint">Speichert automatisch · Esc schließt</span>
+        <button class="btn" id="fullq">Aufgabe ausblenden</button>
+        <button class="btn primary" id="fullclose">Fertig</button>
+      </div>
+      <div class="full-body">
+        <section class="full-q" id="fullqpane"></section>
+        <div class="editor" id="fulled"><pre class="hl" aria-hidden="true"><code></code></pre>
+          <textarea id="fullta" spellcheck="false" autocomplete="off" autocapitalize="off" aria-label="Lösung im Vollbild"></textarea></div>
+      </div>
+    </div>
+  </div>
   <main class="main">
     <div class="scroll" id="main"><article class="card" id="page"></article></div>
     <footer class="pager">
@@ -628,6 +671,7 @@
   function multi() { return PAGES[current].fields.length > 1; }
   function fieldOf(ta) { return PAGES[current].fields[+ta.dataset.f || 0]; }
   function autosize(ta) {
+    if (ta.id === 'fullta') return;
     if (SPLIT.matches && !multi()) { ta.style.height = ''; return; }
     ta.style.height = 'auto';
     ta.style.height = Math.max(multi() ? 76 : 150, ta.scrollHeight + 4) + 'px';
@@ -669,7 +713,7 @@
   }
   function paint(ta, nurScroll) {
     var pre = ta.parentNode.querySelector('.hl');
-    if (!pre) return;
+    if (!pre || !isCode(fieldOf(ta))) return;
     if (!nurScroll) {
       var v = ta.value;
       pre.firstChild.innerHTML = hl(v, fieldOf(ta).lang) + (v.slice(-1) === '\n' || !v ? ' ' : '');
@@ -700,7 +744,54 @@
       }
     }
   }
+  // ---------- Vollbild-Editor: dasselbe Feld groß, Aufgabe daneben; Änderungen landen sofort im Feld auf der Seite
+  var fullK = null;
+  function inlineTa(k) { return document.querySelector('.answer textarea[data-f="' + k + '"]'); }
+  function openFull(k) {
+    var p = PAGES[current], f = p.fields[k], ta = $('#fullta'), inl = inlineTa(k);
+    fullK = k;
+    $('#fulltitle').textContent = p.label + (f.label ? ' ' + f.label : '');
+    $('#fulllang').textContent = f.langLabel;
+    $('#fullqpane').innerHTML = $('.task-col') ? $('.task-col').innerHTML : '';
+    $('#fulled').className = 'editor' + (isCode(f) ? ' code' : '');
+    ta.setAttribute('wrap', isCode(f) ? 'off' : 'soft');
+    ta.dataset.f = k;
+    ta.value = inl ? inl.value : fieldText(f);
+    $('#full').hidden = false;
+    document.body.classList.add('full-open');
+    paint(ta);
+    ta.focus();
+    if (inl) ta.setSelectionRange(inl.selectionStart, inl.selectionEnd);
+  }
+  function closeFull() {
+    if (fullK === null) return;
+    var inl = inlineTa(fullK), ta = $('#fullta');
+    if (inl) { inl.value = ta.value; autosize(inl); paint(inl); inl.focus(); inl.setSelectionRange(ta.selectionStart, ta.selectionEnd); }
+    fullK = null;
+    $('#full').hidden = true;
+    document.body.classList.remove('full-open');
+    flush();
+  }
+  (function () {
+    var ta = $('#fullta');
+    ta.addEventListener('input', function () {
+      onInput(ta);
+      var inl = inlineTa(fullK);
+      if (inl) { inl.value = ta.value; autosize(inl); paint(inl); }
+    });
+    ta.addEventListener('scroll', function () { paint(ta, true); });
+    ta.addEventListener('keydown', onKey);
+    $('#fullclose').addEventListener('click', closeFull);
+    $('#fullq').addEventListener('click', function () {
+      var aus = $('#full').classList.toggle('noq');
+      $('#fullq').textContent = aus ? 'Aufgabe zeigen' : 'Aufgabe ausblenden';
+      ta.focus();
+    });
+    $('#full').addEventListener('mousedown', function (e) { if (e.target === $('#full')) closeFull(); });
+  })();
+
   function go(i, focus) {
+    closeFull();
     i = Math.max(0, Math.min(PAGES.length - 1, i));
     flush();
     current = i;
@@ -744,11 +835,13 @@
       '<section class="answer' + (p.fields.length > 1 ? ' multi' : '') + '">' +
         (p.fields.length > 1
           ? '<div class="answer-head"><span class="answer-label">Deine Lösung</span><span class="chip">' + p.fields.length + ' Felder</span></div>'
-          : '<div class="answer-head"><span class="answer-label">Deine Lösung</span><span class="chip">' + esc(p.fields[0].langLabel) + '</span></div>') +
+          : '<div class="answer-head"><span class="answer-label">Deine Lösung</span><span class="chip">' + esc(p.fields[0].langLabel) + '</span>' +
+            '<button class="link full-btn" data-full="0" title="Groß bearbeiten, mit der Aufgabe daneben (Esc schließt)">⤢ Vollbild</button>' + '</div>') +
         p.fields.map(function (f, k) {
           var many = p.fields.length > 1;
           return (many ? '<div class="field-head"><span class="field-label">' + esc(f.label) + '</span>' +
               (f.lang !== 'text' ? '<span class="chip">' + esc(f.langLabel) + '</span>' : '') +
+              '<button class="link full-btn" data-full="' + k + '" title="Groß bearbeiten, mit der Aufgabe daneben (Esc schließt)">⤢ Vollbild</button>' +
               (f.template ? '<button class="link" data-reset="' + k + '">Vorlage</button>' : '') + '</div>' : '') +
             '<div class="editor' + (isCode(f) ? ' code' : '') + '">' +
             (isCode(f) ? '<pre class="hl" aria-hidden="true"><code></code></pre>' : '') +
@@ -767,6 +860,9 @@
       ta.addEventListener('scroll', function () { paint(ta, true); });
       ta.addEventListener('keydown', onKey);
       ta.addEventListener('blur', flush);
+    });
+    document.querySelectorAll('.answer [data-full]').forEach(function (b) {
+      b.addEventListener('click', function () { openFull(+b.dataset.full); });
     });
     document.querySelectorAll('.answer [data-reset]').forEach(function (rt) {
       rt.addEventListener('click', function () {
@@ -876,7 +972,10 @@
   $('#backdrop').addEventListener('click', function () { drawer(false); });
   document.addEventListener('keydown', function (e) {
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); flush(); return; }
-    if (e.key === 'Escape') { drawer(false); document.body.classList.remove('nav-open'); return; }
+    if (e.key === 'Escape') {
+      if (fullK !== null) { e.preventDefault(); closeFull(); return; }
+      drawer(false); document.body.classList.remove('nav-open'); return;
+    }
     var tag = (e.target.tagName || '').toLowerCase();
     if (tag === 'textarea' || tag === 'input') return;
     if (e.key === 'ArrowRight') go(current + 1);
