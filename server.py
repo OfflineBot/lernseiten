@@ -421,7 +421,7 @@ def lernstand_anleitung(user):
             f"Allgemeine Notiz (modul weglassen): was für alle Fächer gilt, z. B. Prüfungsphase, Prioritäten, wie er "
             f"lernt. Modulnamen: immer dieselbe Schreibweise, vorhandene aus lernstand_start wiederverwenden. Module "
             f"löschen oder Regeln ändern nur auf ausdrücklichen Wunsch. Am Ende einer Lernsitzung anbieten, die "
-            f"KI-Notiz des Moduls zu aktualisieren. Webseite: {base_url()}/lernstand")
+            f"KI-Notiz des Moduls zu aktualisieren. Webseite: {base_url()}/einstellungen/lernstand")
 
 
 MODUL_PROP = {"type": "string", "description": "Modul (Fach), freier Name, z. B. „Datenbanken“. Weglassen = allgemeine Notiz. "
@@ -490,11 +490,6 @@ def ls_mcp_call(user, name, args):
     except LernstandFehler as e:
         return str(e), True
     raise KeyError(name)
-
-
-def page_lernstand(user):
-    return vorlage("lernstand.html").replace("__DATA__", json_script({**ls_uebersicht(user), "user": user,
-                                                                      "public": base_url()}))
 
 
 # ---------------------------------------------------------------- Blatt einlesen
@@ -1442,8 +1437,8 @@ def page_neu(user):
     return vorlage("neu.html").replace("__DATA__", json_script(data))
 
 
-def page_einstellungen(user):
-    data = {"user": user, "public": base_url(), "min": MIN_PASSWORT, "mcp": f"{base_url()}/mcp",
+def page_einstellungen(user, tab="ki"):
+    data = {"user": user, "tab": tab, "ls": ls_uebersicht(user), "public": base_url(), "min": MIN_PASSWORT, "mcp": f"{base_url()}/mcp",
             "mcp_ls": f"{base_url()}/lernstand/mcp", "schluessel": ki_schluessel(user),
             "vorschlag": secrets.token_urlsafe(18), "lernstand": ls_aktiv(user)}
     return vorlage("einstellungen.html").replace("__DATA__", json_script(data))
@@ -1828,14 +1823,15 @@ class Handler(BaseHTTPRequestHandler):
             return self.redirect("/login" + (f"?next={path}" if nxt and path != "/" else ""))
         if path in ("/", "/index.html"):
             return self.page(page_start(user))
-        if path.rstrip("/") == "/einstellungen":
-            return self.page(page_einstellungen(user))
+        m = re.match(r"^/einstellungen(?:/(ki|lernstand|konto))?/?$", path)
+        if m:
+            return self.page(page_einstellungen(user, m.group(1) or "ki"))
         if path.rstrip("/") == "/neu":
             return self.page(page_neu(user))
         if path == "/api/benutzer":
             return self.send_json(200, {"benutzer": alle_benutzer()})
         if path.rstrip("/") == "/lernstand":
-            return self.page(page_lernstand(user))
+            return self.redirect("/einstellungen/lernstand")
         if path == "/api/lernstand":
             return self.send_json(200, ls_uebersicht(user))
         m = re.match(r"^/([a-z0-9/-]+?)/bearbeiten/?$", path)

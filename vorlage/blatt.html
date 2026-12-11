@@ -851,7 +851,7 @@
       : 'Hilf mir bei Aufgabe ' + p.label + ' ' + wo + '. Lies das Blatt mit dem Lernseiten-Tool blatt_lesen und meine bisherige Antwort mit antworten_lesen.';
     flush();
     copyText(text).then(function () {
-      toast('Frage kopiert: in den Chat mit deiner KI einfügen. Noch kein KI-Zugang? Übersicht → KI-Zugang.');
+      toast('Frage kopiert: in den Chat mit deiner KI einfügen. Noch kein KI-Zugang? Übersicht → Einstellungen.');
     }, function () { prompt('Kopieren und in den KI-Chat einfügen:', text); });
   });
   $('#menubtn').addEventListener('click', function (e) { e.stopPropagation(); $('#menupop').hidden = !$('#menupop').hidden; });

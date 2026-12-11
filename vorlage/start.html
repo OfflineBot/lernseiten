@@ -54,8 +54,7 @@ details.hidden-list[open] summary::before { content: "▾ "; }
   <div class="tools">
     <span class="user" id="user"></span>
     <a class="btn primary" href="/neu" id="neulink">+ Neues Blatt</a>
-    <a class="btn" href="/lernstand">Lernstand</a>
-    <a class="btn" href="/einstellungen">KI-Zugang</a>
+    <a class="btn" href="/einstellungen">Einstellungen</a>
     <button class="btn" id="themebtn"></button>
     <button class="btn" id="logout">Abmelden</button>
   </div>
@@ -152,7 +151,7 @@ details.hidden-list[open] summary::before { content: "▾ "; }
   var html = '';
   if (D.bereich) html += '<div class="crumb"><h1>/' + esc(D.bereich) + '/</h1></div>';
   html += section('Meine Blätter', D.eigene, 'eigene', D.bereich ? '' :
-    'Noch keine eigenen Blätter. Unter <a href="/neu">+ Neues Blatt</a> anlegen oder per <a href="/einstellungen">KI-Zugang</a> von einer KI erstellen lassen.');
+    'Noch keine eigenen Blätter. Unter <a href="/neu">+ Neues Blatt</a> anlegen oder per KI erstellen lassen (<a href="/einstellungen">Einstellungen → KI-Zugang</a>).');
   html += section('Mit mir geteilt', D.geteilt, 'geteilt', '');
   html += section('Öffentlich', D.global, 'global', D.bereich ? '' : 'Keine öffentlichen Blätter.');
   if (D.ausgeblendet.length) {

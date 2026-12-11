@@ -42,7 +42,7 @@ Die Daten liegen im Volume `lernseiten-daten` und bleiben bei neuen Deployments 
 
 ## Benutzung
 
-- **Neues Blatt** (`/neu`): Anleitung kopieren, einer KI geben, Ergebnis einfügen, Freigabe wählen, speichern. Oder über den **KI-Zugang** (`/einstellungen`) die KI alles selbst machen lassen.
+- **Neues Blatt** (`/neu`): Anleitung kopieren, einer KI geben, Ergebnis einfügen, Freigabe wählen, speichern. Oder über **Einstellungen → KI-Zugang** (`/einstellungen`) die KI alles selbst machen lassen.
 - **Adressen (slugs) sind global eindeutig.** Wer einen slug zuerst belegt, dem gehört er.
 - **Unterseiten:** `statistik/blatt-1`, `statistik/blatt-2` (bis 4 Ebenen). Sie erscheinen in der Übersicht gruppiert (einklappbar, mit Gesamtfortschritt); `/statistik/` zeigt alle Blätter darunter. Der oberste Teil (`statistik`) gehört dem, der ihn zuerst benutzt; andere können darunter nichts anlegen. Gibt es auch ein Blatt `statistik`, zeigt `/statistik` das Blatt und `/statistik/` den Bereich.
 - **Einstellungen pro Blatt** (`/<slug>/bearbeiten`, in der Übersicht „Einstellungen“):
@@ -60,7 +60,7 @@ Die Daten liegen im Volume `lernseiten-daten` und bleiben bei neuen Deployments 
 
 Einmal hinzufügen, dann erledigt die KI alles selbst: Blatt schreiben, slug wählen, speichern, für dich, bestimmte Benutzer oder alle veröffentlichen, ändern, umbenennen, korrigieren. Beispiel: „Mach mir eine Probeklausur zu Normalverteilungen unter statistik-probe und schick sie an anna und ben.“
 
-Jeder Benutzer hat seinen eigenen Zugang: `<ki-schlüssel>_<username>`. Den **KI-Schlüssel** legt man auf der Seite **KI-Zugang** (`/einstellungen`) fest oder lässt ihn erzeugen; er ist auf dem Server gespeichert, unabhängig vom Login-Passwort und jederzeit änderbar (alte Verbindungen werden dann ungültig). Solange keiner festgelegt ist, gilt das Login-Passwort. Die Seite füllt alle Befehle damit aus.
+Jeder Benutzer hat seinen eigenen Zugang: `<ki-schlüssel>_<username>`. Den **KI-Schlüssel** legt man unter **Einstellungen → KI-Zugang** (`/einstellungen`) fest oder lässt ihn erzeugen; er ist auf dem Server gespeichert, unabhängig vom Login-Passwort und jederzeit änderbar (alte Verbindungen werden dann ungültig). Solange keiner festgelegt ist, gilt das Login-Passwort. Die Seite füllt alle Befehle damit aus.
 
 **Claude Code**
 
@@ -99,10 +99,10 @@ claude mcp add --transport http --scope user lernseiten https://lern.example.com
 
 ## Lernstand (optional)
 
-Pro Benutzer, wie der noodle tracker: pro Modul (Fach) zwei Notizen, **meine** (eigene Einschätzung) und **ki** (was die KI aus der Arbeit schließt), dazu eine **allgemeine Notiz** und **Regeln** dafür, wie die KI den Lernstand führen soll. Seite: `/lernstand` (lesen, bearbeiten, Module anlegen, umbenennen, löschen; Änderungen der KI erscheinen beim Zurückkehren in den Tab).
+Pro Benutzer, wie der noodle tracker: pro Modul (Fach) zwei Notizen, **meine** (eigene Einschätzung) und **ki** (was die KI aus der Arbeit schließt), dazu eine **allgemeine Notiz** und **Regeln** dafür, wie die KI den Lernstand führen soll. Seite: **Einstellungen → Lernstand** (`/einstellungen/lernstand`; lesen, bearbeiten, Module anlegen, umbenennen, löschen; Änderungen der KI erscheinen beim Zurückkehren in den Tab).
 
 - **Unabhängig von den Blättern:** eigene MCP-Adresse `/lernstand/mcp` mit nur den Lernstand-Tools, gleicher Schlüssel. Geht auch, wenn man nie ein Blatt anlegt, z. B. für Lernen im Chat.
-- **Optional:** Die Seite ist über den Knopf **Lernstand** in der Übersicht immer erreichbar. Ist der Schalter auf `/lernstand` an (der erste Eintrag schaltet ihn ein, solange man nie entschieden hat), bekommt auch die normale Verbindung `/mcp` die Lernstand-Tools. Aus: nur `/lernstand` und `/lernstand/mcp`.
+- **Optional:** Ist der Schalter dort an (der erste Eintrag schaltet ihn ein, solange man nie entschieden hat), bekommt auch die normale Verbindung `/mcp` die Lernstand-Tools. Aus: nur die Einstellungsseite und `/lernstand/mcp`.
 - Gleichzeitiges Bearbeiten (Webseite und KI) wird erkannt; nichts wird still überschrieben.
 
 | Tool | Zweck |
