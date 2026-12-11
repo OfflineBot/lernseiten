@@ -48,7 +48,7 @@ __CSS__
       </div>
       <div>
         <label for="slug">Adresse (slug, für alle Benutzer eindeutig)</label>
-        <input type="text" id="slug" class="mono" placeholder="z. B. statistik-probe-1">
+        <input type="text" id="slug" class="mono" placeholder="z. B. statistik/probe-1">
         <div class="hint" id="slughint"></div>
       </div>
     </div>
@@ -106,7 +106,9 @@ __TEILEN_JS__
   FIELDS.forEach(function (f) { if (store[f]) $('#' + f).value = store[f]; });
   $('#erkl').checked = store.erkl !== false;
   $('#regeln').value = D.regeln || DEFAULT_RULES;
-  var slugTouched = !!store.slug;
+  var PREFIX = (new URLSearchParams(location.search).get('in') || '').toLowerCase().replace(/[^a-z0-9\/-]/g, '').replace(/^\/+|\/+$/g, '');
+  var slugTouched = !!store.slug && !PREFIX;
+  if (PREFIX) $('#slug').value = PREFIX + '/' + slugify($('#title').value);
 
   function slugify(s) {
     return s.toLowerCase().replace(/ä/g, 'ae').replace(/ö/g, 'oe').replace(/ü/g, 'ue').replace(/ß/g, 'ss')
@@ -115,8 +117,10 @@ __TEILEN_JS__
   function slugState() {
     var s = $('#slug').value.trim();
     if (!s) return { ok: false, msg: 'Noch keine Adresse.', cls: 'muted' };
-    if (!/^[a-z0-9][a-z0-9-]{0,40}$/.test(s)) return { ok: false, msg: 'Nur a–z, 0–9 und -.', cls: 'bad-line' };
-    if (D.reserviert.indexOf(s) >= 0) return { ok: false, msg: '„' + s + '“ ist reserviert.', cls: 'bad-line' };
+    if (!/^[a-z0-9][a-z0-9-]{0,40}(\/[a-z0-9][a-z0-9-]{0,40}){0,3}$/.test(s))
+      return { ok: false, msg: 'Nur a–z, 0–9 und -. Unterseiten mit /, z. B. kurs/blatt-1.', cls: 'bad-line' };
+    var teile = s.split('/');
+    if (D.reserviert.indexOf(teile[0]) >= 0 || teile.indexOf('bearbeiten') > 0) return { ok: false, msg: '„' + s + '“ ist reserviert.', cls: 'bad-line' };
     var url = D.public + '/' + s;
     if (D.eigene.indexOf(s) >= 0) return { ok: true, msg: url + ': dein Blatt, Speichern würde es ersetzen.', cls: 'warn-line' };
     return { ok: true, msg: url + ' (ob frei, zeigt „Prüfen“)', cls: 'ok-line' };
@@ -145,7 +149,7 @@ __TEILEN_JS__
     localStorage.setItem('lernseite.neu.' + D.user, JSON.stringify(store));
   }
   $('#title').addEventListener('input', function () {
-    if (!slugTouched) $('#slug').value = slugify($('#title').value);
+    if (!slugTouched) $('#slug').value = (PREFIX ? PREFIX + '/' : '') + slugify($('#title').value);
     refresh();
   });
   $('#slug').addEventListener('input', function () { slugTouched = $('#slug').value.trim() !== ''; refresh(); });

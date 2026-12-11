@@ -59,7 +59,10 @@ def base_url():
     """Öffentliche Adresse: PUBLIC_URL, sonst aus der laufenden Anfrage, sonst lokal."""
     return PUBLIC_URL or getattr(_ANFRAGE, "base", "") or f"http://127.0.0.1:{PORT}"
 MAX_BODY = 4_000_000
-SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,40}$")
+_SEG = r"[a-z0-9][a-z0-9-]{0,40}"
+SLUG_RE = re.compile(rf"^{_SEG}(?:/{_SEG}){{0,3}}$")   # Unterseiten: kurs/blatt-1 (bis 4 Ebenen)
+ANHANG_RE = re.compile(rf"^{_SEG}$")
+RESERVED_SEG = {"bearbeiten"}
 USER_RE = re.compile(r"^[a-z0-9][a-z0-9-]{1,23}$")
 RESERVED = {"api", "einstellungen", "login", "logout", "mcp", "neu", "static", "favicon.ico", "index.html", "robots.txt"}
 RESERVED_USERS = {"system", "admin", "root"}
@@ -305,12 +308,23 @@ def split_solution(lines):
     return question, lang, (template + "\n" if template.strip() else "")
 
 
+def slug_fehler(slug):
+    """Leerer Text, wenn der slug benutzt werden darf; sonst die Fehlermeldung."""
+    if not SLUG_RE.match(slug or "-"):
+        return (f"Ungültiger slug „{slug}“: a–z, 0–9 und -, Unterseiten mit / (z. B. kurs/blatt-1), "
+                f"je Teil höchstens 41 Zeichen, höchstens 4 Ebenen.")
+    teile = slug.split("/")
+    if teile[0] in RESERVED or any(t in RESERVED_SEG for t in teile):
+        return f"Der slug „{slug}“ ist reserviert."
+    return ""
+
+
 def anhang_pfad(owner, name):
     return NUTZER_DIR / owner / "anhaenge" / f"{name}.md"
 
 
 def parse_anhang(owner, name, text=None):
-    if not SLUG_RE.match(name):
+    if not ANHANG_RE.match(name):
         raise BlattFehler(f"Ungültiger Anhang-Name „{name}“: nur a–z, 0–9 und -.")
     if text is None:
         path = anhang_pfad(owner, name)
@@ -334,10 +348,8 @@ def parse_anhang(owner, name, text=None):
 def parse_blatt(text, owner, slug=None, anhang_text=None):
     meta, body = frontmatter(text)
     slug = (slug or meta.get("slug") or "").strip().lower()
-    if not SLUG_RE.match(slug or "-"):
-        raise BlattFehler(f"Ungültiger slug „{slug}“: nur a–z, 0–9 und -, höchstens 41 Zeichen.")
-    if slug in RESERVED:
-        raise BlattFehler(f"Der slug „{slug}“ ist reserviert.")
+    if slug_fehler(slug):
+        raise BlattFehler(slug_fehler(slug))
     title = meta.get("title") or meta.get("titel") or slug
     subtitle = meta.get("subtitle") or meta.get("untertitel") or ""
     anhang_name = meta.get("anhang", "").lower()
@@ -437,7 +449,34 @@ def meta_schreiben(slug, meta):
 
 
 def alle_slugs():
-    return sorted(f.stem for f in BLAETTER.glob("*.md") if SLUG_RE.match(f.stem))
+    out = []
+    for f in BLAETTER.rglob("*.md"):
+        s2 = f.relative_to(BLAETTER).with_suffix("").as_posix()
+        if SLUG_RE.match(s2):
+            out.append(s2)
+    return sorted(out)
+
+
+def namensraum_besitzer(slug, user):
+    """Gehört der oberste Teil des slugs (z. B. „kurs“ bei „kurs/blatt-1“) schon jemand anderem? Dann dessen Name."""
+    kopf = slug.split("/")[0]
+    for s2 in alle_slugs():
+        if s2 == kopf or s2.startswith(kopf + "/"):
+            o = meta_lesen(s2)["owner"]
+            if o != user:
+                return o
+    return None
+
+
+def leere_ordner_weg(path, bis):
+    """Entfernt leer gewordene Unterordner (nach Löschen/Umbenennen von Unterseiten)."""
+    d = path.parent
+    while d != bis and bis in d.parents:
+        try:
+            d.rmdir()
+        except OSError:
+            break
+        d = d.parent
 
 
 def blatt_laden(slug):
@@ -449,7 +488,7 @@ def blatt_laden(slug):
     try:
         text = f.read_text(encoding="utf-8")
         name = frontmatter(text)[0].get("anhang", "").lower()
-        ap = anhang_pfad(meta["owner"], name) if name and SLUG_RE.match(name) else None
+        ap = anhang_pfad(meta["owner"], name) if name and ANHANG_RE.match(name) else None
         key = (f.stat().st_mtime_ns, meta["owner"], ap.stat().st_mtime_ns if ap and ap.exists() else 0)
         hit = _CACHE.get(slug)
         if hit and hit[0] == key:
@@ -525,6 +564,12 @@ def blatt_import(user, markdown, anhang="", save=False, overwrite=False, sichtba
         meta = meta_lesen(slug) if exists else None
         info = {"ok": True, "slug": slug, "title": b["title"], "pages": len(b["pages"]), "tasks": b["tasks"],
                 "exists": exists, "anhang": b["anhang_name"], "url": f"{base_url()}/{slug}"}
+        ns = None if exists else namensraum_besitzer(slug, user)
+        if ns:
+            frei = freier_slug(f"{user}-{slug.replace('/', '-')}")
+            return {**info, "ok": False, "fremd": True, "vorschlag": frei,
+                    "error": f"Der Bereich „{slug.split('/')[0]}/…“ gehört {ns}. Bitte einen anderen slug wählen, "
+                             f"z. B. „{frei}“."}
         if exists and meta["owner"] != user:
             frei = freier_slug(slug)
             return {**info, "ok": False, "fremd": True, "vorschlag": frei,
@@ -631,8 +676,10 @@ def blatt_loeschen(user, slug):
     with LOCK:
         for f in (BLAETTER / f"{slug}.md", BLAETTER / f"{slug}.json"):
             f.unlink(missing_ok=True)
+        leere_ordner_weg(BLAETTER / f"{slug}.md", BLAETTER)
         for f in list(NUTZER_DIR.glob(f"*/antworten/{slug}.json")) + list(NUTZER_DIR.glob(f"*/antworten/{slug}_antworten.md")):
             f.unlink(missing_ok=True)
+            leere_ordner_weg(f, NUTZER_DIR / f.relative_to(NUTZER_DIR).parts[0] / "antworten")
         _CACHE.pop(slug, None)
         for f in NUTZER_DIR.glob("*/einstellungen.json"):
             cfg = read_json(f, {})
@@ -659,11 +706,14 @@ def frontmatter_setzen(text, **felder):
     return "---\n" + "\n".join(l for l in head if l.strip()) + "\n---\n\n" + rest.lstrip("\n")
 
 
-def freier_slug(basis):
-    basis = re.sub(r"-+", "-", basis)[:38].strip("-") or "kopie"
+def freier_slug(basis, user=None):
+    basis = re.sub(r"-+", "-", re.sub(r"[^a-z0-9/-]+", "-", str(basis).lower()))
+    teile = [t.strip("-")[:38].strip("-") for t in basis.split("/") if t.strip("-")][:4] or ["kopie"]
     for n in range(1, 100):
-        kandidat = basis if n == 1 else f"{basis[:38 - len(str(n))]}-{n}"
-        if kandidat not in RESERVED and not (BLAETTER / f"{kandidat}.md").exists():
+        letzte = teile[-1] if n == 1 else f"{teile[-1][:38 - len(str(n))]}-{n}"
+        kandidat = "/".join(teile[:-1] + [letzte])
+        if (not slug_fehler(kandidat) and not (BLAETTER / f"{kandidat}.md").exists()
+                and (user is None or not namensraum_besitzer(kandidat, user))):
             return kandidat
     return f"kopie-{secrets.token_hex(3)}"
 
@@ -673,7 +723,7 @@ def blatt_kopieren(user, slug, neuer_slug=None, titel=None):
     e = blatt_laden(slug)
     if not e or not darf_sehen(user, e["meta"]) or "error" in e:
         return {"ok": False, "error": f"Kein Blatt mit dem slug „{slug}“."}
-    neuer_slug = str(neuer_slug or "").strip().lower() or freier_slug(f"{slug}-{user}")
+    neuer_slug = str(neuer_slug or "").strip().strip("/").lower() or freier_slug(f"{slug.replace('/', '-')}-{user}", user)
     text = e["file"].read_text(encoding="utf-8")
     owner = e["meta"]["owner"]
     felder = {"slug": neuer_slug}
@@ -681,11 +731,11 @@ def blatt_kopieren(user, slug, neuer_slug=None, titel=None):
         felder["title"] = str(titel).strip()[:200]
     anhang_text = ""
     name = frontmatter(text)[0].get("anhang", "").lower()
-    if name and SLUG_RE.match(name) and anhang_pfad(owner, name).exists():
+    if name and ANHANG_RE.match(name) and anhang_pfad(owner, name).exists():
         anhang_text = anhang_pfad(owner, name).read_text(encoding="utf-8")
         mein = anhang_pfad(user, name)
         if owner != user and mein.exists() and mein.read_text(encoding="utf-8") != anhang_text:
-            felder["anhang"] = neuer_slug  # eigener Anhang gleichen Namens bleibt unangetastet
+            felder["anhang"] = neuer_slug.replace("/", "-")[:41].strip("-")  # eigener Anhang gleichen Namens bleibt
     r = blatt_import(user, frontmatter_setzen(text, **felder), anhang_text, save=True)
     if not r.get("ok"):
         return r
@@ -706,9 +756,12 @@ def blatt_umbenennen(user, slug, neuer_slug):
     e = blatt_laden(slug)
     if not e or e["meta"]["owner"] != user:
         return {"ok": False, "error": f"Du hast kein Blatt mit dem slug „{slug}“."}
-    neuer_slug = str(neuer_slug or "").strip().lower()
-    if not SLUG_RE.match(neuer_slug) or neuer_slug in RESERVED:
-        return {"ok": False, "error": f"Ungültiger slug „{neuer_slug}“: nur a–z, 0–9 und -, höchstens 41 Zeichen."}
+    neuer_slug = str(neuer_slug or "").strip().strip("/").lower()
+    if slug_fehler(neuer_slug):
+        return {"ok": False, "error": slug_fehler(neuer_slug)}
+    ns = namensraum_besitzer(neuer_slug, user)
+    if ns:
+        return {"ok": False, "error": f"Der Bereich „{neuer_slug.split('/')[0]}/…“ gehört {ns}."}
     if neuer_slug == slug:
         return {"ok": True, "slug": slug, "url": f"{base_url()}/{slug}"}
     with LOCK:
@@ -718,10 +771,14 @@ def blatt_umbenennen(user, slug, neuer_slug):
                     "error": f"Der slug „{neuer_slug}“ ist schon vergeben, z. B. „{frei}“ wäre frei."}
         atomic_write(BLAETTER / f"{neuer_slug}.md", frontmatter_setzen(e["file"].read_text(encoding="utf-8"), slug=neuer_slug))
         meta_schreiben(neuer_slug, meta_lesen(slug))
-        for f in NUTZER_DIR.glob(f"*/antworten/{slug}.json"):
-            f.replace(f.with_name(f"{neuer_slug}.json"))
-        for f in NUTZER_DIR.glob(f"*/antworten/{slug}_antworten.md"):
-            f.replace(f.with_name(f"{neuer_slug}_antworten.md"))
+        for d in NUTZER_DIR.iterdir():
+            for alt, neu in ((f"{slug}.json", f"{neuer_slug}.json"), (f"{slug}_antworten.md", f"{neuer_slug}_antworten.md")):
+                src = d / "antworten" / alt
+                if src.exists():
+                    dst = d / "antworten" / neu
+                    dst.parent.mkdir(parents=True, exist_ok=True)
+                    src.replace(dst)
+                    leere_ordner_weg(src, d / "antworten")
         for f in NUTZER_DIR.glob("*/einstellungen.json"):
             cfg = read_json(f, {})
             if slug in cfg.get("ausgeblendet", []):
@@ -729,17 +786,22 @@ def blatt_umbenennen(user, slug, neuer_slug):
                 atomic_write(f, json.dumps(cfg, ensure_ascii=False, indent=1))
         (BLAETTER / f"{slug}.md").unlink(missing_ok=True)
         (BLAETTER / f"{slug}.json").unlink(missing_ok=True)
+        leere_ordner_weg(BLAETTER / f"{slug}.md", BLAETTER)
         _CACHE.pop(slug, None)
     return {"ok": True, "slug": neuer_slug, "alt": slug, "url": f"{base_url()}/{neuer_slug}"}
 
 
 def slug_pruefen(user, slug):
-    slug = str(slug or "").strip().lower()
-    if not SLUG_RE.match(slug) or slug in RESERVED:
+    slug = str(slug or "").strip().strip("/").lower()
+    if slug_fehler(slug):
         return {"slug": slug, "gueltig": False, "frei": False,
-                "vorschlag": freier_slug(re.sub(r"[^a-z0-9]+", "-", slug).strip("-") or "blatt"),
-                "hinweis": "Nur a–z, 0–9 und -, höchstens 41 Zeichen; nicht reserviert."}
+                "vorschlag": freier_slug(slug or "blatt", user), "hinweis": slug_fehler(slug)}
     e = blatt_laden(slug)
+    ns = None if e else namensraum_besitzer(slug, user)
+    if ns:
+        return {"slug": slug, "gueltig": True, "frei": False, "bereich_von": ns,
+                "vorschlag": freier_slug(f"{user}-{slug.replace('/', '-')}", user),
+                "hinweis": f"Der Bereich „{slug.split('/')[0]}/…“ gehört {ns}."}
     if not e:
         return {"slug": slug, "gueltig": True, "frei": True, "url": f"{base_url()}/{slug}"}
     eigenes = e["meta"]["owner"] == user
@@ -869,11 +931,13 @@ def antworten_bericht(user, slug, von=None, nur_beantwortete=False):
     return "\n".join(out)
 
 
-def uebersicht(user):
-    """Alle Blätter, die der Benutzer sehen darf, gruppiert."""
+def uebersicht(user, bereich=None):
+    """Alle Blätter, die der Benutzer sehen darf, gruppiert (optional nur unterhalb eines Bereichs)."""
     eigene, geteilt, global_, fehler, versteckt = [], [], [], [], []
     weg = set(Bereich(user).einstellungen().get("ausgeblendet", []))
     for slug in alle_slugs():
+        if bereich and not (slug == bereich or slug.startswith(bereich + "/")):
+            continue
         e = blatt_laden(slug)
         meta = e["meta"]
         if not darf_sehen(user, meta):
@@ -1039,16 +1103,19 @@ def page_blatt(user, e):
     sub = b["subtitle"]
     if meta["owner"] != user:
         sub = (sub + " · " if sub else "") + f"von {meta['owner']}"
-    cfg = {"api": f"/api/{b['slug']}/answers", "key": f"{user}.{b['slug']}.v1", "file": b["slug"],
-           "title": b["title"], "subtitle": sub, "link": {"href": "/", "text": "Übersicht"},
+    eltern = b["slug"].rsplit("/", 1)[0] if "/" in b["slug"] else ""
+    cfg = {"api": f"/api/{b['slug']}/answers", "key": f"{user}.{b['slug']}.v1", "file": b["slug"].replace("/", "_"),
+           "title": b["title"], "subtitle": sub,
+           "link": {"href": f"/{eltern}/", "text": f"/{eltern}"} if eltern else {"href": "/", "text": "Übersicht"},
            "slug": b["slug"], "edit": darf_bearbeiten(user, meta), "owner": meta["owner"] == user}
     tpl = (VORLAGE / "blatt.html").read_text(encoding="utf-8")
     return (tpl.replace("__TITLE__", html.escape(b["title"]))
             .replace("__CONFIG__", json_script(cfg)).replace("__DATA__", json_script({"pages": pages, "schema": b["schema"]})))
 
 
-def page_start(user):
-    return vorlage("start.html").replace("__DATA__", json_script({**uebersicht(user), "user": user}))
+def page_start(user, bereich=None):
+    return vorlage("start.html").replace("__DATA__", json_script({**uebersicht(user, bereich), "user": user,
+                                                                  "bereich": bereich}))
 
 
 def page_neu(user):
@@ -1067,9 +1134,10 @@ def page_bearbeiten(user, e):
     meta = e["meta"]
     text = e["file"].read_text(encoding="utf-8")
     name = frontmatter(text)[0].get("anhang", "").lower() if "error" not in e else ""
-    ap = anhang_pfad(meta["owner"], name) if name and SLUG_RE.match(name) else None
-    data = {"user": user, "slug": e["file"].stem, "public": base_url(), "markdown": text,
-            "titel": e["blatt"]["title"] if "blatt" in e else e["file"].stem,
+    ap = anhang_pfad(meta["owner"], name) if name and ANHANG_RE.match(name) else None
+    slug = e["file"].relative_to(BLAETTER).with_suffix("").as_posix()
+    data = {"user": user, "slug": slug, "public": base_url(), "markdown": text,
+            "titel": e["blatt"]["title"] if "blatt" in e else slug,
             "anhang_name": name, "anhang": ap.read_text(encoding="utf-8") if ap and ap.exists() else "",
             "owner": meta["owner"], "ich_besitzer": meta["owner"] == user, "sichtbarkeit": meta["sichtbarkeit"],
             "geteilt": meta["geteilt"], "andere_bearbeiten": meta.get("bearbeiten", False),
@@ -1087,7 +1155,7 @@ def page_login():
 DEFAULT_REGELN = ("- Kein Multiple Choice.\n"
                   "- Keine Tipps, Hinweise oder Warnungen in den Aufgaben: nur die Aufgabe selbst und das nötige Material.\n"
                   "- Ganze Sätze. Jede Aufgabe ist für sich verständlich und sagt klar, welche Ausgabe erwartet wird.")
-SLUG_PROP = {"type": "string", "description": "Adresse des Blatts (a–z, 0–9, -)."}
+SLUG_PROP = {"type": "string", "description": "Adresse des Blatts (a–z, 0–9, -; Unterseiten mit /, z. B. kurs/blatt-1)."}
 NAMEN_PROP = {"type": "array", "items": {"type": "string"}, "description": "Benutzernamen."}
 
 MCP_TOOLS = [
@@ -1115,7 +1183,7 @@ MCP_TOOLS = [
                     "(Freigabe bleibt beim Besitzer).",
      "inputSchema": {"type": "object", "properties": {
          "markdown": {"type": "string", "description": "Die komplette Datei im Format aus format_anleitung."},
-         "slug": {"type": "string", "description": "Optional: Adresse (a–z, 0–9, -); ersetzt den slug im Kopf."},
+         "slug": {"type": "string", "description": "Optional: Adresse (a–z, 0–9, -; Unterseiten mit /, z. B. kurs/blatt-1); ersetzt den slug im Kopf."},
          "titel": {"type": "string", "description": "Optional: Titel; ersetzt title im Kopf."},
          "untertitel": {"type": "string", "description": "Optional: Untertitel; ersetzt subtitle im Kopf."},
          "anhang": {"type": "string", "description": "Optional: Inhalt der Anhang-Datei, wenn der Kopf „anhang: name“ enthält."},
@@ -1170,14 +1238,15 @@ MCP_TOOLS = [
      "description": "Löscht die eigenen Antworten zu einem Blatt, um es neu zu lösen. Nur auf ausdrücklichen Wunsch.",
      "inputSchema": {"type": "object", "properties": {"slug": SLUG_PROP}, "required": ["slug"]}},
     {"name": "antworten_lesen",
-     "description": "Liefert alle Aufgaben eines Blatts mit Antworten als Markdown, zum Korrigieren. Ohne „benutzer“ "
-                    "die eigenen Antworten; der Besitzer eines Blatts kann auch die Antworten der Benutzer lesen, "
+     "description": "Liefert Aufgaben mit Antworten als Markdown, zum Korrigieren oder um den Lernstand zu sehen. "
+                    "Ohne „benutzer“ die eigenen Antworten, bei jedem sichtbaren Blatt (eigene, geteilte, öffentliche). "
+                    "Ohne „slug“: die eigenen Antworten aus ALLEN Blättern, in denen der Benutzer etwas ausgefüllt hat "
+                    "(nur beantwortete Aufgaben). Der Besitzer eines Blatts kann auch die Antworten der Benutzer lesen, "
                     "mit denen er es direkt geteilt hat.",
      "inputSchema": {"type": "object", "properties": {
-         "slug": SLUG_PROP,
+         "slug": {"type": "string", "description": "Adresse des Blatts; weglassen für alle Blätter. Mit „kurs/“ am Ende: alle Blätter unter kurs/."},
          "benutzer": {"type": "string", "description": "Optional: wessen Antworten (Standard: die eigenen)."},
-         "nur_beantwortete": {"type": "boolean", "description": "true lässt leere Aufgaben weg."}},
-         "required": ["slug"]}},
+         "nur_beantwortete": {"type": "boolean", "description": "true lässt leere Aufgaben weg."}}}},
 ]
 
 
@@ -1199,7 +1268,9 @@ def mcp_format(user):
         text = text.replace(k, v)
     return (text.rstrip() + "\n\n## Speichern\n\nÜbergib die komplette Datei als `markdown` an das Tool "
             "`blatt_speichern` (einen Anhang als `anhang`). slugs sind global eindeutig: einen sprechenden, "
-            "eindeutigen slug wählen (a–z, 0–9, -). Ist er vergeben, einen anderen nehmen.\n")
+            "eindeutigen slug wählen (a–z, 0–9, -). Zusammengehörige Blätter als Unterseiten anlegen, z. B. "
+            "statistik/blatt-1, statistik/blatt-2: sie erscheinen dann gruppiert, und /statistik/ zeigt alle. Der oberste "
+            "Teil (statistik) gehört dem, der ihn zuerst benutzt. Ist ein slug vergeben, einen anderen nehmen.\n")
 
 
 def mcp_anleitung(user):
@@ -1210,13 +1281,16 @@ def mcp_anleitung(user):
             f"Benutzer eindeutig). 3) blatt_speichern mit markdown und slug; veröffentlichen gleich dabei: "
             f"sichtbarkeit=\"global\" für alle Benutzer, teilen_mit=[namen] für bestimmte Benutzer, sonst privat. "
             f"4) Dem Benutzer die Adresse aus der Antwort ({base_url()}/<slug>) nennen. Benutzernamen fürs Teilen: "
-            f"benutzer_auflisten.\n"
+            f"benutzer_auflisten. Zusammengehörige Blätter als Unterseiten: kurs/blatt-1, kurs/blatt-2 "
+            f"(gruppiert; {base_url()}/kurs/ zeigt alle).\n"
             f"Hilfe beim Lösen: Blätter, die mit dem Benutzer geteilt oder global sind, mit blatt_lesen holen und seine "
             f"Antworten mit antworten_lesen; die Aufgaben-Nummern (z. B. A1.2) stehen im Blatt.\n"
             f"Ändern: blatt_lesen, anpassen, blatt_speichern mit ueberschreiben=true (Antworten bleiben, solange die "
             f"Aufgaben-Nummern gleich bleiben); geht bei eigenen Blättern und bei fremden mit „andere dürfen bearbeiten“. Bearbeiten durch andere erlauben: blatt_freigeben mit andere_bearbeiten=true. Adresse ändern: blatt_umbenennen. Freigabe ändern oder entziehen: "
             f"blatt_freigeben. Blätter anderer als eigene Kopie: blatt_kopieren. Überblick: blaetter_auflisten. "
-            f"Korrigieren: antworten_lesen (eigene oder die der Empfänger). Löschen nur auf ausdrücklichen Wunsch.")
+            f"Korrigieren: antworten_lesen (eigene oder die der Empfänger). Lernstand über alles: antworten_lesen ohne "
+            f"slug liefert die eigenen Antworten aus allen Blättern (eigene, geteilte, öffentliche), mit slug=\"kurs/\" "
+            f"alle unter kurs/. Löschen nur auf ausdrücklichen Wunsch.")
 
 
 def j(obj):
@@ -1225,7 +1299,7 @@ def j(obj):
 
 def mcp_call(user, name, args):
     """Führt ein Tool aus. Liefert (text, is_error)."""
-    slug = str(args.get("slug", "")).strip().lower()
+    slug = str(args.get("slug", "")).strip().strip("/").lower()
     if name == "format_anleitung":
         return mcp_format(user), False
     if name == "blaetter_auflisten":
@@ -1241,7 +1315,7 @@ def mcp_call(user, name, args):
         kopf = (f"<!-- Besitzer: {meta['owner']} · Sichtbarkeit: {meta['sichtbarkeit']} · "
                 f"du darfst bearbeiten: {'ja' if darf_bearbeiten(user, meta) else 'nein'} -->\n")
         name_a = frontmatter(text)[0].get("anhang", "").lower()
-        ap = anhang_pfad(meta["owner"], name_a) if name_a and SLUG_RE.match(name_a) else None
+        ap = anhang_pfad(meta["owner"], name_a) if name_a and ANHANG_RE.match(name_a) else None
         if ap and ap.exists():
             text += f"\n\n<!-- ===== Anhang „{name_a}“ (beim Speichern als anhang übergeben) ===== -->\n" + ap.read_text(encoding="utf-8")
         return kopf + text, False
@@ -1280,6 +1354,16 @@ def mcp_call(user, name, args):
     if name == "antworten_zuruecksetzen":
         r = antworten_zuruecksetzen(user, slug)
         return j(r), not r["ok"]
+    if name == "antworten_lesen" and (not slug or str(args.get("slug", "")).strip().endswith("/")):
+        if args.get("benutzer") and str(args["benutzer"]).strip().lower() != user:
+            return "Antworten anderer gibt es nur pro Blatt (mit slug).", True
+        bereich = slug.strip("/") or None
+        d = uebersicht(user, bereich)
+        teile = [antworten_bericht(user, b["slug"], nur_beantwortete=True)
+                 for k in ("eigene", "geteilt", "global", "ausgeblendet") for b in d[k] if b["done"]]
+        if not teile:
+            return "Noch keine Antworten" + (f" unter /{bereich}/." if bereich else "."), False
+        return f"{len(teile)} Blätter mit Antworten.\n\n" + "\n\n---\n\n".join(teile), False
     if name == "antworten_lesen":
         try:
             return antworten_bericht(user, slug, args.get("benutzer"), bool(args.get("nur_beantwortete"))), False
@@ -1400,7 +1484,7 @@ class Handler(BaseHTTPRequestHandler):
         if not user:
             if path.startswith("/api/"):
                 return self.send_json(401, {"error": "nicht angemeldet"})
-            nxt = re.match(r"^/[a-z0-9-]*(/bearbeiten)?$", path)
+            nxt = re.match(r"^/(?!/)[a-z0-9/-]*$", path)
             return self.redirect("/login" + (f"?next={path}" if nxt and path != "/" else ""))
         if path in ("/", "/index.html"):
             return self.page(page_start(user))
@@ -1410,18 +1494,23 @@ class Handler(BaseHTTPRequestHandler):
             return self.page(page_neu(user))
         if path == "/api/benutzer":
             return self.send_json(200, {"benutzer": alle_benutzer()})
-        m = re.match(r"^/([a-z0-9-]+)/bearbeiten/?$", path)
+        m = re.match(r"^/([a-z0-9/-]+?)/bearbeiten/?$", path)
         if m:
             e = blatt_laden(m.group(1)) if SLUG_RE.match(m.group(1)) else None
             if e and darf_bearbeiten(user, e["meta"]):
                 return self.page(page_bearbeiten(user, e))
             return self.page(f"<p>Du darfst „{esc(m.group(1))}“ nicht bearbeiten. Mit „Übernehmen“ in der Übersicht "
                              f"bekommst du eine eigene Kopie.</p><p><a href=\"/\">Zur Übersicht</a></p>", 403)
-        m = re.match(r"^/api/([a-z0-9-]+)/answers$", path)
+        m = re.match(r"^/api/([a-z0-9/-]+)/answers$", path)
         if m:
             return self.send_json(200, load_answers(user, m.group(1)) if SLUG_RE.match(m.group(1)) else {"answers": {}})
         slug = path.strip("/").lower()
         e = blatt_laden(slug) if SLUG_RE.match(slug) else None
+        # /kurs/ (mit Schrägstrich) zeigt immer den Bereich; /kurs nur, wenn es kein Blatt „kurs“ gibt
+        if SLUG_RE.match(slug) and (path.endswith("/") or not (e and darf_sehen(user, e["meta"]))):
+            d = uebersicht(user, slug)
+            if any(d[k] for k in ("eigene", "geteilt", "global", "ausgeblendet")):
+                return self.page(page_start(user, slug))  # Bereichsseite: alle Unterseiten
         if e and darf_sehen(user, e["meta"]):
             if "error" in e:
                 return self.page(f"<p>Das Blatt „{esc(slug)}“ ist nicht lesbar: {esc(e['error'])}</p>"
@@ -1487,7 +1576,7 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/blatt/ausblenden":
             return self.send_json(200, blatt_ausblenden(user, str(payload.get("slug", "")).lower(),
                                                         bool(payload.get("einblenden"))))
-        m = re.match(r"^/api/([a-z0-9-]+)/zuruecksetzen$", path)
+        m = re.match(r"^/api/([a-z0-9/-]+)/zuruecksetzen$", path)
         if m:
             return self.send_json(200, antworten_zuruecksetzen(user, m.group(1)))
         if path == "/api/einstellungen":
@@ -1505,7 +1594,7 @@ class Handler(BaseHTTPRequestHandler):
             passwort_setzen(user, neu)
             return self.send_json(200, {"ok": True}, {"Set-Cookie": cookie_header(sitzung_wert(user), SITZUNG_TAGE * 86400)})
 
-        m = re.match(r"^/api/([a-z0-9-]+)/answers$", path)
+        m = re.match(r"^/api/([a-z0-9/-]+)/answers$", path)
         slug = m.group(1) if m else ""
         e = blatt_laden(slug) if m else None
         if not e or not darf_sehen(user, e["meta"]) or "error" in e:

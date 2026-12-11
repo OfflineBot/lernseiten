@@ -44,6 +44,7 @@ Die Daten liegen im Volume `lernseiten-daten` und bleiben bei neuen Deployments 
 
 - **Neues Blatt** (`/neu`): Anleitung kopieren, einer KI geben, Ergebnis einfügen, Freigabe wählen, speichern. Oder über den **KI-Zugang** (`/einstellungen`) die KI alles selbst machen lassen.
 - **Adressen (slugs) sind global eindeutig.** Wer einen slug zuerst belegt, dem gehört er.
+- **Unterseiten:** `statistik/blatt-1`, `statistik/blatt-2` (bis 4 Ebenen). Sie erscheinen in der Übersicht gruppiert (einklappbar, mit Gesamtfortschritt); `/statistik/` zeigt alle Blätter darunter. Der oberste Teil (`statistik`) gehört dem, der ihn zuerst benutzt; andere können darunter nichts anlegen. Gibt es auch ein Blatt `statistik`, zeigt `/statistik` das Blatt und `/statistik/` den Bereich.
 - **Einstellungen pro Blatt** (`/<slug>/bearbeiten`, in der Übersicht „Einstellungen“):
   - Freigabe: *Nur ich*, *Bestimmte Benutzer* (Auswahl aus allen Benutzern) oder *Alle (öffentlich)*. Gilt sofort.
   - *Andere dürfen den Inhalt bearbeiten*: dann können alle, die das Blatt sehen, den Inhalt ändern. Freigabe, Adresse und Löschen bleiben beim Besitzer.
@@ -93,7 +94,7 @@ claude mcp add --transport http --scope user lernseiten https://lern.example.com
 | `blatt_ausblenden` | geteiltes/globales Blatt aus der eigenen Übersicht nehmen oder zurückholen |
 | `blatt_lesen` | Markdown eines sichtbaren Blatts samt Anhang (auch geteilte und öffentliche, z. B. um beim Lösen zu helfen) |
 | `blatt_loeschen` | eigenes Blatt samt Antworten löschen |
-| `antworten_lesen` | Aufgaben mit Antworten zum Korrigieren (eigene oder die der Empfänger) |
+| `antworten_lesen` | Aufgaben mit Antworten zum Korrigieren (eigene oder die der Empfänger); ohne slug die eigenen Antworten aus allen Blättern, mit `kurs/` alle darunter |
 | `antworten_zuruecksetzen` | eigene Antworten löschen, um neu zu beginnen |
 
 ## Format

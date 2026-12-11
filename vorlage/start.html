@@ -28,6 +28,17 @@ __CSS__
 .user { color: var(--muted); font-size: 14px; align-self: center; margin-right: 4px; }
 .tile .row { flex-wrap: wrap; }
 .tile .slug .badge { font-family: var(--sans); margin-left: 4px; }
+details.group { margin: 18px 0 0; }
+details.group > summary { cursor: pointer; list-style: none; display: flex; align-items: baseline; gap: 10px;
+  padding: 8px 2px 10px; border-bottom: 1px solid var(--border); margin-bottom: 14px; }
+details.group > summary::-webkit-details-marker { display: none; }
+details.group > summary::before { content: "▾"; color: var(--faint); width: 12px; }
+details.group:not([open]) > summary::before { content: "▸"; }
+details.group > summary .gname { font-family: var(--mono); color: var(--c-f); font-size: 15.5px; }
+details.group > summary .gmeta { color: var(--muted); font-size: 13px; }
+details.group > summary a { margin-left: auto; font-size: 13px; }
+.crumb { margin: 4px 0 6px; }
+.crumb h1 { margin: 0; font-family: var(--mono); font-size: 26px; color: var(--c-f); }
 details.hidden-list summary { cursor: pointer; list-style: none; }
 details.hidden-list summary::-webkit-details-marker { display: none; }
 details.hidden-list summary::before { content: "▸ "; }
@@ -36,10 +47,10 @@ details.hidden-list[open] summary::before { content: "▾ "; }
 </head>
 <body>
 <header class="top">
-  <a class="brand" href="/"><div class="brand-dot"></div><div>Lernseiten<small>Übersicht</small></div></a>
+  <a class="brand" href="/"><div class="brand-dot"></div><div>Lernseiten<small id="brandsub">Übersicht</small></div></a>
   <div class="tools">
     <span class="user" id="user"></span>
-    <a class="btn primary" href="/neu">+ Neues Blatt</a>
+    <a class="btn primary" href="/neu" id="neulink">+ Neues Blatt</a>
     <a class="btn" href="/einstellungen">KI-Zugang</a>
     <button class="btn" id="themebtn"></button>
     <button class="btn" id="logout">Abmelden</button>
@@ -63,6 +74,13 @@ details.hidden-list[open] summary::before { content: "▾ "; }
       .then(function (r) { return r.json(); });
   }
   $('#user').textContent = D.user;
+  if (D.bereich) {
+    document.title = '/' + D.bereich + ' · Lernseiten';
+    $('#brandsub').textContent = 'Bereich /' + D.bereich;
+    if (D.eigene.length) $('#neulink').href = '/neu?in=' + encodeURIComponent(D.bereich);  // nur im eigenen Bereich
+  }
+  var ZU = {};
+  try { ZU = JSON.parse(localStorage.getItem('lernseite.zu') || '{}'); } catch (e) { ZU = {}; }
 
   function badges(b, kind) {
     var h = '';
@@ -98,15 +116,40 @@ details.hidden-list[open] summary::before { content: "▾ "; }
     }
     return h + '</div></div>';
   }
-  function section(title, list, kind, empty) {
-    return '<div class="section-title">' + title + '</div>' +
-      (list.length ? '<div class="grid">' + list.map(function (b) { return card(b, kind); }).join('') + '</div>'
-        : '<p class="empty">' + empty + '</p>');
+  // Unterseiten (kurs/blatt-1, kurs/blatt-2) nach ihrem ersten Teil gruppieren
+  function gruppieren(list) {
+    var base = D.bereich ? D.bereich + '/' : '', lose = [], gruppen = {}, keys = [];
+    list.forEach(function (b) {
+      var rest = b.slug === D.bereich ? '' : b.slug.slice(base.length);
+      if (rest.indexOf('/') < 0) { lose.push(b); return; }
+      var key = base + rest.split('/')[0];
+      if (!gruppen[key]) { gruppen[key] = []; keys.push(key); }
+      gruppen[key].push(b);
+    });
+    lose = lose.filter(function (b) { if (gruppen[b.slug]) { gruppen[b.slug].unshift(b); return false; } return true; });
+    return { lose: lose, gruppen: keys.sort().map(function (k) { return { key: k, list: gruppen[k] }; }) };
   }
-  var html = section('Meine Blätter', D.eigene, 'eigene',
+  function grid(list, kind) { return '<div class="grid">' + list.map(function (b) { return card(b, kind); }).join('') + '</div>'; }
+  function section(title, list, kind, empty) {
+    if (!list.length) return empty ? '<div class="section-title">' + title + '</div><p class="empty">' + empty + '</p>' : '';
+    var g = gruppieren(list), h = '<div class="section-title">' + title + '</div>';
+    if (g.lose.length) h += grid(g.lose, kind);
+    g.gruppen.forEach(function (gr) {
+      var done = gr.list.reduce(function (a, b) { return a + b.done; }, 0), tasks = gr.list.reduce(function (a, b) { return a + b.tasks; }, 0);
+      var id = kind + ':' + gr.key;
+      h += '<details class="group" data-id="' + esc(id) + '"' + (ZU[id] ? '' : ' open') + '><summary>' +
+        '<span class="gname">/' + esc(gr.key) + '/</span>' +
+        '<span class="gmeta">' + gr.list.length + (gr.list.length === 1 ? ' Blatt' : ' Blätter') + ' · ' + done + ' / ' + tasks + ' Aufgaben</span>' +
+        '<a href="/' + esc(gr.key) + '/">Alle anzeigen →</a></summary>' + grid(gr.list, kind) + '</details>';
+    });
+    return h;
+  }
+  var html = '';
+  if (D.bereich) html += '<div class="crumb"><a href="/" class="small">← Übersicht</a><h1>/' + esc(D.bereich) + '/</h1></div>';
+  html += section('Meine Blätter', D.eigene, 'eigene', D.bereich ? '' :
     'Noch keine eigenen Blätter. Unter <a href="/neu">+ Neues Blatt</a> anlegen oder per <a href="/einstellungen">KI-Zugang</a> von einer KI erstellen lassen.');
-  if (D.geteilt.length) html += section('Mit mir geteilt', D.geteilt, 'geteilt', '');
-  html += section('Global', D.global, 'global', 'Keine globalen Blätter.');
+  html += section('Mit mir geteilt', D.geteilt, 'geteilt', '');
+  html += section('Öffentlich', D.global, 'global', D.bereich ? '' : 'Keine öffentlichen Blätter.');
   if (D.ausgeblendet.length) {
     html += '<details class="hidden-list"><summary class="section-title">Ausgeblendet (' + D.ausgeblendet.length + ')</summary>' +
       '<div class="grid">' + D.ausgeblendet.map(function (b) { return card(b, 'versteckt'); }).join('') + '</div></details>';
@@ -117,12 +160,18 @@ details.hidden-list[open] summary::before { content: "▾ "; }
     }).join('');
   }
   $('#main').innerHTML = html;
+  $('#main').addEventListener('toggle', function (e) {
+    var d = e.target; if (!d.classList || !d.classList.contains('group')) return;
+    if (d.open) delete ZU[d.dataset.id]; else ZU[d.dataset.id] = 1;
+    localStorage.setItem('lernseite.zu', JSON.stringify(ZU));
+  }, true);
 
   $('#main').addEventListener('click', function (e) {
     var btn = e.target.closest('button[data-act]'); if (!btn) return;
     var tile = btn.closest('.tile'), slug = tile.dataset.slug, act = btn.dataset.act;
     if (act === 'copy') {
-      var vorschlag = (slug + '-' + D.user).slice(0, 41).replace(/-+$/, '');
+      var eigen = D.eigene.some(function (b) { return b.slug === slug; });
+      var vorschlag = eigen ? slug + '-kopie' : (slug.replace(/\//g, '-') + '-' + D.user).slice(0, 41).replace(/-+$/, '');
       var neu = prompt('Adresse (slug) der Kopie. Sie gehört dann dir, ist privat und kann geändert und weitergeschickt werden:', vorschlag);
       if (neu === null) return;
       post('/api/blatt/kopieren', { slug: slug, neuer_slug: neu.trim().toLowerCase() }).then(function (r) {
