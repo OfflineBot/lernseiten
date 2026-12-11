@@ -1,0 +1,36 @@
+services:
+  lernseiten:
+    build: .
+    image: lernseiten:latest
+    restart: unless-stopped
+    environment:
+      PUBLIC_URL: ${PUBLIC_URL:-http://127.0.0.1:8770}
+      REGISTRIERUNG: ${REGISTRIERUNG:-offen}
+      TRUST_PROXY: ${TRUST_PROXY:-0}
+      BEISPIEL: ${BEISPIEL:-1}
+    ports:
+      - "${BIND:-127.0.0.1}:${HOST_PORT:-8770}:8770"
+    volumes:
+      - daten:/data
+
+  # HTTPS mit eigenem Domainnamen: DOMAIN in .env setzen, dann
+  #   docker compose --profile https up -d
+  caddy:
+    image: caddy:2-alpine
+    profiles: ["https"]
+    restart: unless-stopped
+    depends_on: [lernseiten]
+    environment:
+      DOMAIN: ${DOMAIN:-localhost}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-daten:/data
+      - caddy-config:/config
+
+volumes:
+  daten:
+  caddy-daten:
+  caddy-config:

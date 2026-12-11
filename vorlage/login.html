@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Anmelden · Lernseiten</title>
+<script>document.documentElement.dataset.theme = localStorage.getItem('lernseite.theme') || 'dark';</script>
+<style>
+__CSS__
+.login { max-width: 400px; margin: 9vh auto 0; padding: 0 18px; }
+.login .brand { justify-content: center; margin-bottom: 24px; font-size: 20px; }
+.tabs { display: flex; gap: 6px; margin-bottom: 6px; }
+.tabs button { flex: 1; }
+.tabs button.on { border-color: var(--accent); color: var(--accent); }
+#msg { min-height: 1.5em; margin-top: 12px; font-size: 14px; }
+#go { width: 100%; justify-content: center; margin-top: 18px; padding: 10px; }
+</style>
+</head>
+<body>
+<main class="login">
+  <div class="brand"><div class="brand-dot"></div><div>Lernseiten</div></div>
+  <div class="card">
+    <div class="tabs" id="tabs">
+      <button class="btn on" data-m="login">Anmelden</button>
+      <button class="btn" data-m="neu">Registrieren</button>
+    </div>
+    <form id="form">
+      <label for="user">Benutzername</label>
+      <input type="text" id="user" autocomplete="username" autocapitalize="none" spellcheck="false" required>
+      <label for="pw">Passwort</label>
+      <input type="password" id="pw" autocomplete="current-password" required>
+      <button class="btn primary" id="go" type="submit">Anmelden</button>
+      <div id="msg"></div>
+    </form>
+  </div>
+</main>
+<script type="application/json" id="data">__DATA__</script>
+<script>
+(function () {
+  var D = JSON.parse(document.getElementById('data').textContent);
+  var mode = 'login';
+  function $(s) { return document.querySelector(s); }
+  if (!D.registrierung) $('#tabs').style.display = 'none';
+  $('#tabs').addEventListener('click', function (e) {
+    var b = e.target.closest('button'); if (!b) return;
+    mode = b.dataset.m;
+    document.querySelectorAll('#tabs button').forEach(function (x) { x.classList.toggle('on', x === b); });
+    $('#go').textContent = mode === 'neu' ? 'Konto anlegen' : 'Anmelden';
+    $('#pw').autocomplete = mode === 'neu' ? 'new-password' : 'current-password';
+    $('#msg').className = 'muted';
+    $('#msg').textContent = mode === 'neu'
+      ? 'Benutzername: a–z, 0–9 und -. Passwort: mindestens ' + D.min + ' Zeichen.' : '';
+  });
+  function next() {
+    var n = new URLSearchParams(location.search).get('next') || '/';
+    return /^\/[a-z0-9-]*$/.test(n) ? n : '/';
+  }
+  $('#form').addEventListener('submit', function (e) {
+    e.preventDefault();
+    $('#go').disabled = true;
+    fetch(mode === 'neu' ? '/api/registrieren' : '/api/login', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ user: $('#user').value, passwort: $('#pw').value })
+    }).then(function (r) { return r.json(); }).then(function (r) {
+      if (r.ok) { location.href = next(); return; }
+      $('#msg').className = 'bad-line'; $('#msg').textContent = r.error || 'Fehler';
+      $('#go').disabled = false;
+    }).catch(function () {
+      $('#msg').className = 'bad-line'; $('#msg').textContent = 'Server nicht erreichbar.';
+      $('#go').disabled = false;
+    });
+  });
+})();
+</script>
+</body>
+</html>

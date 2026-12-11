@@ -1,0 +1,289 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Neues Blatt · Lernseiten</title>
+<script>document.documentElement.dataset.theme = localStorage.getItem('lernseite.theme') || 'dark';</script>
+<style>
+__CSS__
+.step { margin-bottom: 22px; }
+.step-num {
+  display: inline-grid; place-items: center; width: 26px; height: 26px; border-radius: 50%;
+  background: var(--accent-soft); color: var(--accent); font-weight: 700; font-size: 14px; margin-right: 8px;
+}
+.row { display: grid; grid-template-columns: 1fr 1fr; gap: 0 16px; }
+.actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 16px; }
+.hint { font-size: 13px; margin-top: 5px; min-height: 1.3em; }
+.check { display: flex; align-items: center; gap: 8px; color: var(--text); font-size: 14.5px; margin-top: 16px; }
+#result { margin-top: 12px; font-size: 14.5px; }
+.snip { position: relative; }
+.snip pre { white-space: pre-wrap; word-break: break-all; background: var(--surface-2); border: 1px solid var(--border);
+  border-radius: 10px; padding: 12px 14px; font-family: var(--mono); font-size: 12.5px; margin: 6px 0 0; }
+.snip .btn { position: absolute; top: 8px; right: 8px; padding: 3px 10px; font-size: 12.5px; }
+.tools-list { font-size: 14px; margin: 8px 0 0; padding-left: 20px; }
+.tools-list code, p code { font-family: var(--mono); font-size: 13px; color: var(--c-f); }
+@media (max-width: 700px) { .row { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="/"><div class="brand-dot"></div><div>Lernseiten<small>Neues Blatt · MCP · Konto</small></div></a>
+  <div class="tools">
+    <a class="btn" href="/">← Übersicht</a>
+    <button class="btn" id="themebtn"></button>
+  </div>
+</header>
+<main class="wrap">
+  <h1>Neues Blatt</h1>
+  <p class="lead">Anleitung kopieren, einer KI geben, Ergebnis unten einfügen. Oder die KI legt das Blatt über MCP selbst an (Abschnitt 3).</p>
+
+  <section class="card step">
+    <h2><span class="step-num">1</span>Format-Anleitung für die KI</h2>
+    <div class="row">
+      <div>
+        <label for="title">Titel</label>
+        <input type="text" id="title" placeholder="z. B. Probeklausur Statistik">
+      </div>
+      <div>
+        <label for="slug">Adresse (slug, für alle Benutzer eindeutig)</label>
+        <input type="text" id="slug" class="mono" placeholder="z. B. statistik-probe-1">
+        <div class="hint" id="slughint"></div>
+      </div>
+    </div>
+    <label for="subtitle">Untertitel</label>
+    <input type="text" id="subtitle" placeholder="z. B. Alle Themen gemischt">
+    <label for="inhalt">Was soll drin sein?</label>
+    <textarea id="inhalt" rows="4" placeholder="Themen, Aufgabentypen, Umfang … oder: siehe angehängte Unterlagen"></textarea>
+    <label class="check"><input type="checkbox" id="erkl"> Jedes Thema mit einer Erklärungsseite beginnen</label>
+    <label for="regeln">Regeln für die Aufgaben (gelten auch für MCP, werden gespeichert)</label>
+    <textarea id="regeln" rows="5"></textarea>
+    <div class="actions">
+      <button class="btn primary" id="copy">Anleitung kopieren</button>
+      <span class="small" id="copied"></span>
+    </div>
+    <details><summary>Anleitung ansehen</summary><pre class="preview" id="preview"></pre></details>
+  </section>
+
+  <section class="card step">
+    <h2><span class="step-num">2</span>Ergebnis der KI einfügen</h2>
+    <label for="md">Blatt (die ganze Antwort der KI darf rein, ein umschließender Codeblock wird entfernt)</label>
+    <textarea id="md" rows="12" placeholder="---&#10;slug: …&#10;title: …&#10;---"></textarea>
+    <details id="anhangbox"><summary>Anhang einfügen (nur wenn das Blatt „anhang: …“ im Kopf hat)</summary>
+      <textarea id="anhang" rows="8" placeholder="## Abschnitt&#10;| Spalte | … |"></textarea>
+    </details>
+    <div class="row">
+      <div>
+        <label for="sicht">Sichtbarkeit</label>
+        <select id="sicht"><option value="privat">privat</option><option value="global">global (alle Benutzer)</option></select>
+      </div>
+      <div>
+        <label for="teilen">Schicken an (Benutzernamen, optional)</label>
+        <input type="text" id="teilen" placeholder="z. B. anna, ben">
+      </div>
+    </div>
+    <div class="actions">
+      <button class="btn" id="check">Prüfen</button>
+      <button class="btn primary" id="save">Speichern</button>
+      <button class="btn warn" id="overwrite" hidden>Überschreiben</button>
+    </div>
+    <div id="result"></div>
+  </section>
+
+  <section class="card step">
+    <h2><span class="step-num">3</span>MCP-Zugang (Claude &amp; Co.)</h2>
+    <p class="small muted" style="margin:6px 0 0">Darüber kann eine KI Blätter anlegen, an andere schicken, global stellen und deine Ergebnisse lesen.
+      Der Token ist <code>dein-passwort_<span id="uname"></span></code>. Er enthält dein Passwort: nicht weitergeben.</p>
+    <label for="mcppw">Passwort eingeben, um die Befehle unten auszufüllen (bleibt im Browser)</label>
+    <input type="password" id="mcppw" autocomplete="off">
+    <label>Claude Code</label>
+    <div class="snip"><pre id="s-cc"></pre><button class="btn" data-copy="s-cc">Kopieren</button></div>
+    <label>Claude Desktop und andere stdio-Clients (Brücke <code>mcp_stdio.py</code> aus dem Repository)</label>
+    <div class="snip"><pre id="s-std"></pre><button class="btn" data-copy="s-std">Kopieren</button></div>
+    <label>Direkt per HTTP</label>
+    <div class="snip"><pre id="s-http"></pre><button class="btn" data-copy="s-http">Kopieren</button></div>
+    <ul class="tools-list">
+      <li><code>format_anleitung</code> Format und deine Regeln</li>
+      <li><code>blaetter_auflisten</code> eigene, geteilte und globale Blätter mit Fortschritt</li>
+      <li><code>blatt_speichern</code> anlegen oder ersetzen, gleich privat, global oder an Benutzer</li>
+      <li><code>blatt_freigeben</code> an Benutzer schicken, Freigabe entziehen, global/privat</li>
+      <li><code>blatt_lesen</code>, <code>blatt_loeschen</code>, <code>antworten_lesen</code> (eigene oder die deiner Empfänger)</li>
+    </ul>
+  </section>
+
+  <section class="card step">
+    <h2><span class="step-num">4</span>Passwort ändern</h2>
+    <p class="small muted" style="margin:6px 0 0">Danach gilt auch ein neuer MCP-Token.</p>
+    <div class="row">
+      <div><label for="pwalt">Bisheriges Passwort</label><input type="password" id="pwalt" autocomplete="current-password"></div>
+      <div><label for="pwneu">Neues Passwort</label><input type="password" id="pwneu" autocomplete="new-password"></div>
+    </div>
+    <div class="actions"><button class="btn" id="pwbtn">Ändern</button><span class="small" id="pwmsg"></span></div>
+  </section>
+</main>
+<script type="application/json" id="data">__DATA__</script>
+<script>
+(function () {
+  var D = JSON.parse(document.getElementById('data').textContent);
+  function $(s) { return document.querySelector(s); }
+  function esc(s) { return String(s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
+  function post(url, body) {
+    return fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+      .then(function (r) { return r.json(); });
+  }
+  var DEFAULT_RULES = [
+    '- Kein Multiple Choice.',
+    '- Keine Tipps, Hinweise oder Warnungen in den Aufgaben: nur die Aufgabe selbst und das nötige Material.',
+    '- Ganze Sätze. Jede Aufgabe ist für sich verständlich und sagt klar, welche Ausgabe erwartet wird.'
+  ].join('\n');
+  var FIELDS = ['title', 'slug', 'subtitle', 'inhalt'];
+  var store = {};
+  try { store = JSON.parse(localStorage.getItem('lernseite.neu.' + D.user) || '{}'); } catch (e) { store = {}; }
+  FIELDS.forEach(function (f) { if (store[f]) $('#' + f).value = store[f]; });
+  $('#erkl').checked = store.erkl !== false;
+  $('#regeln').value = D.regeln || DEFAULT_RULES;
+  var slugTouched = !!store.slug;
+
+  function slugify(s) {
+    return s.toLowerCase().replace(/ä/g, 'ae').replace(/ö/g, 'oe').replace(/ü/g, 'ue').replace(/ß/g, 'ss')
+      .replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 41);
+  }
+  function slugState() {
+    var s = $('#slug').value.trim();
+    if (!s) return { ok: false, msg: 'Noch keine Adresse.', cls: 'muted' };
+    if (!/^[a-z0-9][a-z0-9-]{0,40}$/.test(s)) return { ok: false, msg: 'Nur a–z, 0–9 und -.', cls: 'bad-line' };
+    if (D.reserviert.indexOf(s) >= 0) return { ok: false, msg: '„' + s + '“ ist reserviert.', cls: 'bad-line' };
+    var url = D.public + '/' + s;
+    if (D.eigene.indexOf(s) >= 0) return { ok: true, msg: url + ': dein Blatt, Speichern würde es ersetzen.', cls: 'warn-line' };
+    return { ok: true, msg: url + ' (ob frei, zeigt „Prüfen“)', cls: 'ok-line' };
+  }
+  function prompt() {
+    var v = function (id, dflt) { return $('#' + id).value.trim() || dflt; };
+    var erkl = $('#erkl').checked
+      ? 'Beginne jedes Thema mit einer Seite `### Erklärung`: kurz und konkret, was man für die Aufgaben wissen muss (Regeln, Vorgehen, ein durchgerechnetes Beispiel). Danach 3–5 Aufgaben.'
+      : 'Keine Erklärungsseiten, nur Aufgaben.';
+    return D.format
+      .split('{{TITEL}}').join(v('title', '(Titel)'))
+      .split('{{SLUG}}').join(v('slug', 'mein-blatt'))
+      .split('{{UNTERTITEL}}').join(v('subtitle', ''))
+      .split('{{INHALT}}').join(v('inhalt', '(siehe angehängte Unterlagen)'))
+      .split('{{ERKLAERUNG}}').join(erkl)
+      .split('{{REGELN}}').join(v('regeln', DEFAULT_RULES));
+  }
+  var ruleTimer = null;
+  function refresh() {
+    var st = slugState();
+    $('#slughint').className = 'hint ' + st.cls;
+    $('#slughint').textContent = st.msg;
+    $('#preview').textContent = prompt();
+    store = { erkl: $('#erkl').checked };
+    FIELDS.forEach(function (f) { store[f] = $('#' + f).value; });
+    localStorage.setItem('lernseite.neu.' + D.user, JSON.stringify(store));
+  }
+  $('#title').addEventListener('input', function () {
+    if (!slugTouched) $('#slug').value = slugify($('#title').value);
+    refresh();
+  });
+  $('#slug').addEventListener('input', function () { slugTouched = $('#slug').value.trim() !== ''; refresh(); });
+  ['subtitle', 'inhalt'].forEach(function (id) { $('#' + id).addEventListener('input', refresh); });
+  $('#regeln').addEventListener('input', function () {
+    refresh();
+    clearTimeout(ruleTimer);
+    ruleTimer = setTimeout(function () { post('/api/einstellungen', { regeln: $('#regeln').value }); }, 800);
+  });
+  $('#erkl').addEventListener('change', refresh);
+  refresh();
+
+  function copyText(text) {
+    if (navigator.clipboard && window.isSecureContext) return navigator.clipboard.writeText(text);
+    return new Promise(function (ok, fail) {
+      var ta = document.createElement('textarea');
+      ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0';
+      document.body.appendChild(ta); ta.select();
+      try { document.execCommand('copy') ? ok() : fail(); } catch (e) { fail(e); }
+      document.body.removeChild(ta);
+    });
+  }
+  $('#copy').addEventListener('click', function () {
+    var st = slugState();
+    if (!st.ok) { $('#copied').className = 'small bad-line'; $('#copied').textContent = 'Erst eine gültige Adresse eintragen.'; return; }
+    copyText(prompt()).then(function () {
+      $('#copied').className = 'small ok-line'; $('#copied').textContent = 'Kopiert ✓';
+      setTimeout(function () { $('#copied').textContent = ''; }, 2500);
+    }, function () {
+      $('#copied').className = 'small bad-line'; $('#copied').textContent = 'Kopieren ging nicht: unter „Anleitung ansehen“ markieren und kopieren.';
+    });
+  });
+
+  function send(kind, overwrite) {
+    $('#overwrite').hidden = true;
+    $('#result').innerHTML = '<span class="muted">…</span>';
+    post('/api/blatt/' + kind, {
+      markdown: $('#md').value, anhang: $('#anhang').value, overwrite: !!overwrite,
+      sichtbarkeit: $('#sicht').value, teilen_mit: $('#teilen').value
+    }).then(function (r) {
+      var h = '';
+      if (r.ok) {
+        h = '<span class="ok-line">✓ ' + esc(r.title) + ' · /' + esc(r.slug) + ' · ' + r.tasks + ' Aufgaben, ' + r.pages + ' Seiten</span>';
+        if (r.saved) {
+          h += '<br>Gespeichert (' + esc(r.sichtbarkeit) + (r.geteilt.length ? ', geschickt an ' + esc(r.geteilt.join(', ')) : '') +
+            '). <a href="/' + esc(r.slug) + '">Öffnen →</a>';
+          if (D.eigene.indexOf(r.slug) < 0) D.eigene.push(r.slug);
+          refresh();
+        } else if (r.exists) {
+          h += '<br><span class="warn-line">Das ist dein Blatt: Speichern ersetzt es (Antworten bleiben).</span>';
+        } else {
+          h += '<br><span class="muted">Der slug ist frei.</span>';
+        }
+      } else {
+        h = '<span class="bad-line">✗ ' + esc(r.error || 'Fehler') + '</span>';
+        if (r.exists && !r.fremd && kind === 'speichern') $('#overwrite').hidden = false;
+      }
+      $('#result').innerHTML = h;
+    }).catch(function () { $('#result').innerHTML = '<span class="bad-line">✗ Server nicht erreichbar.</span>'; });
+  }
+  $('#check').addEventListener('click', function () { send('pruefen'); });
+  $('#save').addEventListener('click', function () { send('speichern'); });
+  $('#overwrite').addEventListener('click', function () { send('speichern', true); });
+
+  $('#uname').textContent = D.user;
+  function snippets() {
+    var pw = $('#mcppw').value || 'DEIN-PASSWORT';
+    var token = pw + '_' + D.user;
+    $('#s-cc').textContent = 'claude mcp add --transport http lernseiten ' + D.mcp + ' --header "Authorization: Bearer ' + token + '"';
+    $('#s-std').textContent = JSON.stringify({ mcpServers: { lernseiten: {
+      command: 'python3', args: ['/pfad/zu/lernseiten/mcp_stdio.py'],
+      env: { LERNSEITEN_URL: D.mcp, LERNSEITEN_TOKEN: token } } } }, null, 2);
+    $('#s-http').textContent = 'POST ' + D.mcp + '\nAuthorization: Bearer ' + token + '\nContent-Type: application/json';
+  }
+  $('#mcppw').addEventListener('input', snippets);
+  snippets();
+  document.querySelectorAll('[data-copy]').forEach(function (b) {
+    b.addEventListener('click', function () {
+      copyText(document.getElementById(b.dataset.copy).textContent).then(function () {
+        b.textContent = 'Kopiert ✓'; setTimeout(function () { b.textContent = 'Kopieren'; }, 2000);
+      });
+    });
+  });
+
+  $('#pwbtn').addEventListener('click', function () {
+    post('/api/passwort', { alt: $('#pwalt').value, neu: $('#pwneu').value }).then(function (r) {
+      $('#pwmsg').className = 'small ' + (r.ok ? 'ok-line' : 'bad-line');
+      $('#pwmsg').textContent = r.ok ? 'Geändert ✓' : r.error;
+      if (r.ok) { $('#pwalt').value = ''; $('#pwneu').value = ''; }
+    });
+  });
+
+  var tb = $('#themebtn');
+  function label() { tb.textContent = document.documentElement.dataset.theme === 'dark' ? 'Hell' : 'Dunkel'; }
+  label();
+  tb.addEventListener('click', function () {
+    var r = document.documentElement;
+    r.dataset.theme = r.dataset.theme === 'dark' ? 'light' : 'dark';
+    localStorage.setItem('lernseite.theme', r.dataset.theme);
+    label();
+  });
+})();
+</script>
+</body>
+</html>

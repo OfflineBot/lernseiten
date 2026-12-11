@@ -1,0 +1,148 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lernseiten</title>
+<script>document.documentElement.dataset.theme = localStorage.getItem('lernseite.theme') || 'dark';</script>
+<style>
+__CSS__
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 16px; }
+.tile { display: flex; flex-direction: column; }
+.tile a.open { color: inherit; text-decoration: none; display: block; flex: 1; }
+.tile a.open:hover h2 { color: var(--accent); }
+.tile h2 { margin-bottom: 2px; }
+.tile .slug { color: var(--c-f); margin: 0 0 8px; }
+.tile .desc { margin: 0 0 12px; font-size: 14.5px; }
+.tile .meta { display: flex; justify-content: space-between; gap: 10px; font-size: 13px; color: var(--muted); margin-top: 8px; }
+.tile .who { font-size: 13px; color: var(--muted); margin: 0 0 10px; }
+.tile .row { display: flex; gap: 8px; margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--border); }
+.tile .row .btn { padding: 5px 11px; font-size: 13px; }
+.share { margin-top: 12px; font-size: 13.5px; }
+.share label { margin-top: 8px; }
+.share .actions { display: flex; gap: 8px; margin-top: 10px; align-items: center; }
+.empf { font-size: 13px; color: var(--muted); margin-top: 8px; }
+.section-title { font-size: 13px; text-transform: uppercase; letter-spacing: .08em; color: var(--faint); margin: 34px 0 12px; }
+.section-title:first-of-type { margin-top: 8px; }
+.empty { color: var(--muted); font-size: 14.5px; }
+.user { color: var(--muted); font-size: 14px; align-self: center; margin-right: 4px; }
+</style>
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="/"><div class="brand-dot"></div><div>Lernseiten<small>Übersicht</small></div></a>
+  <div class="tools">
+    <span class="user" id="user"></span>
+    <a class="btn primary" href="/einstellungen">+ Neues Blatt</a>
+    <button class="btn" id="themebtn"></button>
+    <button class="btn" id="logout">Abmelden</button>
+  </div>
+</header>
+<main class="wrap" id="main"></main>
+<script type="application/json" id="data">__DATA__</script>
+<script>
+(function () {
+  var D = JSON.parse(document.getElementById('data').textContent);
+  function $(s) { return document.querySelector(s); }
+  function esc(s) { return String(s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
+  function when(iso) {
+    if (!iso) return 'noch nichts gespeichert';
+    var d = new Date(iso);
+    return 'gespeichert ' + d.toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit' }) + ', ' +
+      d.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' });
+  }
+  function post(url, body) {
+    return fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+      .then(function (r) { return r.json(); });
+  }
+  $('#user').textContent = D.user;
+
+  function card(b, kind) {
+    var pct = b.tasks ? Math.round(100 * b.done / b.tasks) : 0;
+    var badge = b.sichtbarkeit === 'global' ? '<span class="badge global">global</span>'
+      : (kind === 'eigene' && b.geteilt.length ? '<span class="badge geteilt">geteilt</span>' : (kind === 'eigene' ? '<span class="badge">privat</span>' : ''));
+    var h = '<div class="card tile" data-slug="' + esc(b.slug) + '">' +
+      '<a class="open" href="/' + esc(b.slug) + '">' +
+      '<h2>' + esc(b.title) + ' ' + badge + '</h2>' +
+      '<p class="slug mono">/' + esc(b.slug) + '</p>' +
+      (kind !== 'eigene' ? '<p class="who">von ' + esc(b.owner) + (kind === 'geteilt' ? ' · ' + esc(b.owner) + ' sieht deine Antworten' : '') + '</p>' : '') +
+      (b.beschreibung || b.subtitle ? '<p class="desc muted">' + esc(b.beschreibung || b.subtitle) + '</p>' : '') +
+      '<div class="bar"><div style="width:' + pct + '%"></div></div>' +
+      '<div class="meta"><span>' + b.done + ' / ' + b.tasks + ' Aufgaben</span><span>' + when(b.saved) + '</span></div>' +
+      '</a>';
+    if (kind === 'eigene') {
+      if (b.empfaenger.length) {
+        h += '<div class="empf">' + b.empfaenger.map(function (e) {
+          return esc(e.user) + ': ' + e.done + '/' + b.tasks;
+        }).join(' · ') + '</div>';
+      }
+      h += '<div class="row"><button class="btn" data-act="share">Freigabe</button>' +
+        '<button class="btn" data-act="del">Löschen</button></div>' +
+        '<div class="share" hidden>' +
+        '<label>Sichtbarkeit</label><select data-f="sicht"><option value="privat">privat (nur du und die unten genannten)</option>' +
+        '<option value="global">global (alle angemeldeten Benutzer)</option></select>' +
+        '<label>Geteilt mit (Benutzernamen, durch Komma getrennt)</label>' +
+        '<input type="text" data-f="namen" value="' + esc(b.geteilt.join(', ')) + '">' +
+        '<div class="actions"><button class="btn primary" data-act="save">Speichern</button><span data-f="msg"></span></div>' +
+        '</div>';
+    }
+    return h + '</div>';
+  }
+  function section(title, list, kind, empty) {
+    return '<div class="section-title">' + title + '</div>' +
+      (list.length ? '<div class="grid">' + list.map(function (b) { return card(b, kind); }).join('') + '</div>'
+        : '<p class="empty">' + empty + '</p>');
+  }
+  var html = section('Meine Blätter', D.eigene, 'eigene',
+    'Noch keine eigenen Blätter. Unter <a href="/einstellungen">+ Neues Blatt</a> anlegen oder per MCP von einer KI erstellen lassen.');
+  if (D.geteilt.length) html += section('Mit mir geteilt', D.geteilt, 'geteilt', '');
+  html += section('Global', D.global, 'global', 'Keine globalen Blätter.');
+  if (D.fehler.length) {
+    html += '<div class="section-title">Nicht lesbar</div>' + D.fehler.map(function (f) {
+      return '<div class="card err" style="margin-bottom:12px"><b class="mono">/' + esc(f.slug) + '</b><div class="small">' + esc(f.error) + '</div></div>';
+    }).join('');
+  }
+  $('#main').innerHTML = html;
+  D.eigene.forEach(function (b) {
+    var el = document.querySelector('.tile[data-slug="' + b.slug + '"]');
+    if (el) el.querySelector('[data-f="sicht"]').value = b.sichtbarkeit;
+  });
+
+  $('#main').addEventListener('click', function (e) {
+    var btn = e.target.closest('button[data-act]'); if (!btn) return;
+    var tile = btn.closest('.tile'), slug = tile.dataset.slug, act = btn.dataset.act;
+    if (act === 'share') { var s = tile.querySelector('.share'); s.hidden = !s.hidden; return; }
+    if (act === 'del') {
+      if (!confirm('Blatt /' + slug + ' mit allen Antworten (auch die der Empfänger) löschen?')) return;
+      post('/api/blatt/loeschen', { slug: slug }).then(function (r) { if (r.ok) location.reload(); else alert(r.error); });
+      return;
+    }
+    if (act === 'save') {
+      var b = D.eigene.filter(function (x) { return x.slug === slug; })[0];
+      var namen = tile.querySelector('[data-f="namen"]').value.split(/[,\s]+/).filter(Boolean).map(function (x) { return x.toLowerCase(); });
+      var weg = b.geteilt.filter(function (x) { return namen.indexOf(x) < 0; });
+      var msg = tile.querySelector('[data-f="msg"]');
+      post('/api/blatt/freigeben', { slug: slug, sichtbarkeit: tile.querySelector('[data-f="sicht"]').value,
+        teilen_mit: namen, nicht_mehr_teilen_mit: weg }).then(function (r) {
+        if (r.ok) { location.reload(); return; }
+        msg.className = 'bad-line small'; msg.textContent = r.error;
+      });
+    }
+  });
+
+  var tb = $('#themebtn');
+  function label() { tb.textContent = document.documentElement.dataset.theme === 'dark' ? 'Hell' : 'Dunkel'; }
+  label();
+  tb.addEventListener('click', function () {
+    var r = document.documentElement;
+    r.dataset.theme = r.dataset.theme === 'dark' ? 'light' : 'dark';
+    localStorage.setItem('lernseite.theme', r.dataset.theme);
+    label();
+  });
+  $('#logout').addEventListener('click', function () {
+    post('/api/logout', {}).then(function () { location.href = '/login'; });
+  });
+})();
+</script>
+</body>
+</html>
