@@ -333,6 +333,13 @@
   .editor .hl code { font: inherit; background: none; padding: 0; color: inherit; }
   .editor .hl .k, .editor .hl .c { font-weight: inherit; font-style: normal; }  /* gleiche Zeichenbreite wie im Eingabefeld */
 
+  .field-head { display: flex; align-items: center; gap: 8px; margin: 14px 0 6px; }
+  .answer-head + .field-head { margin-top: 2px; }
+  .field-label { font-family: var(--mono); font-size: 13.5px; font-weight: 600; color: var(--text); }
+  .field-head .link { margin-left: auto; }
+  .answer.multi textarea { min-height: 76px; }
+  .pill.part { border-color: var(--warm); color: var(--warm); }
+
   /* ---------- Eingabe bleibt beim Lesen sichtbar ---------- */
   @media (min-width: 1180px) {
     .card.task { display: grid; grid-template-columns: minmax(0, 1fr) minmax(360px, 42%); gap: 0 36px; align-items: start; }
@@ -341,8 +348,10 @@
       height: calc(100vh - 240px); min-height: 320px;
       display: flex; flex-direction: column;
     }
-    .card.task .answer .editor { flex: 1; min-height: 0; display: flex; flex-direction: column; }
-    .card.task .answer textarea { flex: 1; min-height: 0; resize: none; }
+    .card.task .answer:not(.multi) .editor { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+    .card.task .answer:not(.multi) textarea { flex: 1; min-height: 0; resize: none; }
+    .card.task .answer.multi { overflow-y: auto; padding-right: 4px; }
+    .card.task .answer.multi .answer-foot { margin-top: auto; padding-top: 10px; }
   }
   @media (max-width: 1179.98px) {
     .card.task .answer {
@@ -351,7 +360,9 @@
       padding: 12px 0 16px;
       border-top: 1px solid var(--border);
     }
-    .card.task .answer textarea { min-height: 150px; max-height: 38vh; }
+    .card.task .answer:not(.multi) textarea { min-height: 150px; max-height: 38vh; }
+    .card.task .answer.multi { max-height: 58vh; overflow-y: auto; }
+    .card.task .answer.multi textarea { max-height: 30vh; }
     .bar { display: none; }
   }
   @media (max-width: 900px) { .card.task .answer { bottom: -24px; } }
@@ -477,12 +488,13 @@
   function saveLocal() {
     try { localStorage.setItem(LS_KEY, JSON.stringify(state)); } catch (e) { /* voll */ }
   }
-  function textOf(p) { var a = state.answers[p.id]; return a ? a.text : p.template; }
-  function answered(p) {
-    if (p.learn) return false;
-    var a = state.answers[p.id];
-    return !!a && a.text.trim() !== '' && a.text.trim() !== p.template.trim();
+  function fieldText(f) { var a = state.answers[f.id]; return a ? a.text : f.template; }
+  function fieldDone(f) {
+    var a = state.answers[f.id];
+    return !!a && a.text.trim() !== '' && a.text.trim() !== f.template.trim();
   }
+  function answered(p) { return !p.learn && p.fields.every(fieldDone); }          // alle Felder ausgefüllt
+  function partly(p) { return !p.learn && !answered(p) && p.fields.some(fieldDone); }
 
   // ---------- Speichern ----------
   var dirty = false, timer = null, inflight = false, lastSaved = null;
@@ -593,6 +605,7 @@
     document.querySelectorAll('.pill').forEach(function (b) {
       var i = +b.dataset.i;
       b.classList.toggle('done', answered(PAGES[i]));
+      b.classList.toggle('part', partly(PAGES[i]));
       b.classList.toggle('seen', !!(PAGES[i].learn && state.seen[PAGES[i].id]));
       b.classList.toggle('current', i === current);
     });
@@ -611,15 +624,16 @@
   // ---------- Seite ----------
   var current = 0;
   var SPLIT = matchMedia('(min-width: 1180px)');
+  function multi() { return PAGES[current].fields.length > 1; }
+  function fieldOf(ta) { return PAGES[current].fields[+ta.dataset.f || 0]; }
   function autosize(ta) {
-    if (SPLIT.matches) { ta.style.height = ''; return; }
+    if (SPLIT.matches && !multi()) { ta.style.height = ''; return; }
     ta.style.height = 'auto';
-    ta.style.height = Math.max(150, ta.scrollHeight + 4) + 'px';
+    ta.style.height = Math.max(multi() ? 76 : 150, ta.scrollHeight + 4) + 'px';
   }
-  SPLIT.addEventListener('change', function () { var ta = $('#ta'); if (ta) autosize(ta); });
+  SPLIT.addEventListener('change', function () { document.querySelectorAll('.answer textarea').forEach(autosize); });
   function onInput(ta) {
-    var p = PAGES[current];
-    state.answers[p.id] = { text: ta.value, t: Date.now() };
+    state.answers[fieldOf(ta).id] = { text: ta.value, t: Date.now() };
     saveLocal();
     autosize(ta);
     paint(ta);
@@ -634,7 +648,7 @@
   (CFG.kw ? CFG.kw.code : []).forEach(function (k) { KW_CODE[k] = 1; });
   var RX_SQL = /(--[^\n]*)|('[^'\n]*')|(\$\$)|(\b\d+(?:\.\d+)?\b)|(\b[A-Za-z_][A-Za-z_0-9]*\b)/g;
   var RX_CODE = /(\/\/[^\n]*|#[^\n]*)|("[^"\n]*"|'[^'\n]*')|(\$\$)|(\b\d+(?:\.\d+)?\b)|(\b[A-Za-z_][A-Za-z_0-9]*\b)/g;
-  function isCode(p) { return !p.learn && HL_LANGS.indexOf(p.lang) >= 0; }
+  function isCode(f) { return !!f && HL_LANGS.indexOf(f.lang) >= 0; }
   function hl(code, lang) {
     var rx = lang === 'sql' ? RX_SQL : RX_CODE, kws = lang === 'sql' ? KW_SQL : KW_CODE, out = '', pos = 0, m;
     rx.lastIndex = 0;
@@ -657,7 +671,7 @@
     if (!pre) return;
     if (!nurScroll) {
       var v = ta.value;
-      pre.firstChild.innerHTML = hl(v, PAGES[current].lang) + (v.slice(-1) === '\n' || !v ? ' ' : '');
+      pre.firstChild.innerHTML = hl(v, fieldOf(ta).lang) + (v.slice(-1) === '\n' || !v ? ' ' : '');
     }
     pre.scrollTop = ta.scrollTop;
     pre.scrollLeft = ta.scrollLeft;
@@ -670,7 +684,7 @@
   }
   function onKey(e) {
     var plain = !e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey && !e.isComposing;
-    if (e.key === 'Enter' && plain && isCode(PAGES[current])) {   // Einrückung der Zeile übernehmen
+    if (e.key === 'Enter' && plain && isCode(fieldOf(e.target))) {   // Einrückung der Zeile übernehmen
       var ta0 = e.target, start = ta0.value.lastIndexOf('\n', ta0.selectionStart - 1) + 1;
       var ind = ta0.value.slice(start, ta0.selectionStart).match(/^[ \t]*/)[0];
       if (ind) { e.preventDefault(); insertText(ta0, '\n' + ind); }
@@ -726,32 +740,44 @@
       (ctx.length ? '<section class="given">' + ctx.join('') + '</section>' : '') +
       '<section class="question">' + p.question + '</section>' +
       '</div>' +
-      '<section class="answer">' +
-        '<div class="answer-head"><span class="answer-label">Deine Lösung</span><span class="chip">' + esc(p.langLabel) + '</span></div>' +
-        '<div class="editor' + (isCode(p) ? ' code' : '') + '">' +
-          (isCode(p) ? '<pre class="hl" aria-hidden="true"><code></code></pre>' : '') +
-          '<textarea id="ta" spellcheck="false" autocomplete="off" autocapitalize="off" aria-label="Deine Lösung"' +
-          (isCode(p) ? ' wrap="off"' : '') + '></textarea></div>' +
+      '<section class="answer' + (p.fields.length > 1 ? ' multi' : '') + '">' +
+        (p.fields.length > 1
+          ? '<div class="answer-head"><span class="answer-label">Deine Lösung</span><span class="chip">' + p.fields.length + ' Felder</span></div>'
+          : '<div class="answer-head"><span class="answer-label">Deine Lösung</span><span class="chip">' + esc(p.fields[0].langLabel) + '</span></div>') +
+        p.fields.map(function (f, k) {
+          var many = p.fields.length > 1;
+          return (many ? '<div class="field-head"><span class="field-label">' + esc(f.label) + '</span>' +
+              (f.lang !== 'text' ? '<span class="chip">' + esc(f.langLabel) + '</span>' : '') +
+              (f.template ? '<button class="link" data-reset="' + k + '">Vorlage</button>' : '') + '</div>' : '') +
+            '<div class="editor' + (isCode(f) ? ' code' : '') + '">' +
+            (isCode(f) ? '<pre class="hl" aria-hidden="true"><code></code></pre>' : '') +
+            '<textarea data-f="' + k + '"' + (k === 0 ? ' id="ta"' : '') + ' spellcheck="false" autocomplete="off" autocapitalize="off" aria-label="' +
+            esc(many ? 'Lösung ' + f.label : 'Deine Lösung') + '"' + (isCode(f) ? ' wrap="off"' : '') + '></textarea></div>';
+        }).join('') +
         '<div class="answer-foot"><span>Seite ' + (i + 1) + ' von ' + PAGES.length + '</span>' +
-        (p.template ? '<button class="link" id="resettpl">Vorlage wiederherstellen</button>' : '') + '</div>' +
+        (p.fields.length === 1 && p.fields[0].template ? '<button class="link" data-reset="0">Vorlage wiederherstellen</button>' : '') + '</div>' +
       '</section>';
-    var ta = $('#ta');
-    ta.value = textOf(p);
-    autosize(ta);
-    paint(ta);
-    ta.addEventListener('input', function () { onInput(ta); });
-    ta.addEventListener('scroll', function () { paint(ta, true); });
-    ta.addEventListener('keydown', onKey);
-    ta.addEventListener('blur', flush);
-    var rt = $('#resettpl');
-    if (rt) rt.addEventListener('click', function () {
-      if (ta.value === p.template || confirm('Deine Eingabe bei dieser Aufgabe durch die ursprüngliche Vorlage ersetzen?')) {
-        ta.value = p.template;
-        onInput(ta);
-      }
+    var tas = document.querySelectorAll('.answer textarea');
+    tas.forEach(function (ta) {
+      ta.value = fieldText(fieldOf(ta));
+      autosize(ta);
+      paint(ta);
+      ta.addEventListener('input', function () { onInput(ta); });
+      ta.addEventListener('scroll', function () { paint(ta, true); });
+      ta.addEventListener('keydown', onKey);
+      ta.addEventListener('blur', flush);
+    });
+    document.querySelectorAll('.answer [data-reset]').forEach(function (rt) {
+      rt.addEventListener('click', function () {
+        var ta = tas[+rt.dataset.reset], f = fieldOf(ta);
+        if (ta.value === f.template || confirm('Deine Eingabe' + (f.label ? ' bei ' + f.label : ' bei dieser Aufgabe') + ' durch die ursprüngliche Vorlage ersetzen?')) {
+          ta.value = f.template;
+          onInput(ta);
+        }
+      });
     });
     pagerAndNav(i, p);
-    if (focus) ta.focus();
+    if (focus) tas[0].focus();
   }
   function shortLabel(p) { return p.learn ? p.main + ' Erklärung' : p.label; }
   function pagerAndNav(i, p) {

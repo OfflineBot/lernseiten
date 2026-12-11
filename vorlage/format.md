@@ -30,7 +30,7 @@ Der slug bestimmt die Adresse der Seite (/{{SLUG}}) und bleibt genau so.
 4. Unterseiten eines Themas, jeweils mit `###`:
    - `### Erklärung` ist eine Lernseite ohne Eingabefeld.
    - Aufgaben heißen `### A1.1`, `### A1.2`, … (oder `### A1 a)`, `### A1 b)`).
-5. Jede Aufgabe: zuerst der Aufgabentext, dann eine eigene Zeile `**Lösung:**`, dann genau ein Codeblock. Dieser Codeblock ist mein Antwortfeld, sein Inhalt steht am Anfang im Eingabefeld: leer lassen oder nur eine Nummerierung wie `(1)`, `(2)` für Teilaufgaben hineinschreiben. Baut die Aufgabe auf gegebenem Code auf (ergänzen, erweitern, korrigieren, umbauen), kommt genau dieser Ausgangscode in den Codeblock, damit ich ihn im Eingabefeld weiterbearbeite; im Aufgabentext muss er dann nicht noch einmal stehen. Keine Kommentare mit Hinweisen auf die Lösung hineinschreiben. Die Sprache des Codeblocks bestimmt die Hervorhebung: `text`, `sql`, `java`, `python` oder `javascript`.
+5. Jede Aufgabe: zuerst der Aufgabentext, dann eine eigene Zeile `**Lösung:**`, dann ein Codeblock. Dieser Codeblock ist mein Antwortfeld, sein Inhalt steht am Anfang im Eingabefeld: normalerweise leer lassen. Hat die Aufgabe mehrere Teilaufgaben mit getrennten Antworten (z. B. vier kurze Fragen, oder eine Abfrage und eine Begründung), dann pro Teilaufgabe ein eigener Codeblock direkt nacheinander, jeweils mit Sprache und Bezeichnung in der ersten Zeile, z. B. ```` ```sql (1) ```` und ```` ```text (2) ````: jeder wird ein eigenes Eingabefeld. Nur wenn das sinnvoll ist; eine zusammenhängende Antwort bleibt ein Feld. Baut die Aufgabe auf gegebenem Code auf (ergänzen, erweitern, korrigieren, umbauen), kommt genau dieser Ausgangscode in den Codeblock, damit ich ihn im Eingabefeld weiterbearbeite; im Aufgabentext muss er dann nicht noch einmal stehen. Keine Kommentare mit Hinweisen auf die Lösung hineinschreiben. Die Sprache des Codeblocks bestimmt die Hervorhebung: `text`, `sql`, `java`, `python` oder `javascript`.
 6. Text zwischen `## A1 – …` und dem ersten `###` erscheint auf jeder Unterseite dieses Themas. Dort steht gemeinsames Material, das mehrere Aufgaben brauchen (z. B. eine Tabelle oder ein Szenario).
 7. Erlaubtes Markdown: Absätze, `#### Zwischenüberschrift`, Tabellen mit Kopfzeile, Codeblöcke, flache Listen mit `-` oder `1.`, **fett**, *kursiv*, `code`. Nicht erlaubt: verschachtelte Listen, Zitate (>), Bilder, HTML, LaTeX. Formeln und Symbole als Unicode schreiben (π σ ∪ ∩ ≤ ≥ ≠ → ¬ ∧ ∨ ²).
 8. Verweis: Die Zeile `<!-- ref: A1.1 -->` in einer Aufgabe blendet den Text von Aufgabe A1.1 mit ein.
@@ -73,11 +73,10 @@ Berechnen Sie (1) 8 % von 250 und (2) den Prozentsatz, den 45 von 300 ausmachen.
 
 **Lösung:**
 
-```text
-(1)
+```text (1)
+```
 
-(2)
-
+```text (2)
 ```
 ````
 

@@ -545,19 +545,31 @@ def take_markers(lines):
     return rest, schema, refs
 
 
+MAX_FELDER = 12
+
+
 def split_solution(lines):
+    """Aufgabentext und Antwortfelder. Jeder Codeblock nach **Lösung:** ist ein Feld; die Zeile ```sql (1)
+    gibt Sprache und Bezeichnung. None statt Feldern: Erklärungsseite."""
     idx = next((k for k, l in enumerate(lines) if SOLUTION.match(l.strip())), None)
     if idx is None:
-        return lines, None, None
+        return lines, None
     question, rest = lines[:idx], lines[idx + 1:]
-    start = next((k for k, l in enumerate(rest) if re.match(r"^`{3,}", l.strip())), None)
-    if start is None:
-        return question, "text", ""
-    fence = re.match(r"^`{3,}", rest[start].strip()).group(0)
-    lang = rest[start].strip()[len(fence):].strip() or "text"
-    end = next((k for k in range(start + 1, len(rest)) if rest[k].strip() == fence), len(rest))
-    template = "\n".join(rest[start + 1:end]).strip("\n")
-    return question, lang, (template + "\n" if template.strip() else "")
+    fields, k = [], 0
+    while k < len(rest) and len(fields) < MAX_FELDER:
+        m = re.match(r"^`{3,}", rest[k].strip())
+        if not m:
+            k += 1
+            continue
+        fence = m.group(0)
+        info = rest[k].strip()[len(fence):].strip()
+        lang, label = re.match(r"^([A-Za-z0-9_+#-]*)\s*(.*)$", info).groups()
+        end = next((j for j in range(k + 1, len(rest)) if rest[j].strip() == fence), len(rest))
+        tpl = "\n".join(rest[k + 1:end]).strip("\n")
+        fields.append({"lang": (lang or "text").lower(), "label": label.strip()[:60],
+                       "template": tpl + "\n" if tpl.strip() else ""})
+        k = end + 1
+    return question, fields or [{"lang": "text", "label": "", "template": ""}]
 
 
 def slug_fehler(slug):
@@ -633,12 +645,20 @@ def parse_blatt(text, owner, slug=None, anhang_text=None):
 
     def page(mn, pid, label, sub, intro, intro_md, lines):
         lines, schema, refs = take_markers(lines)
-        q, lang, tpl = split_solution(lines)
-        learn = tpl is None
+        q, fields = split_solution(lines)
+        learn = fields is None
+        pid = uid(pid)
+        fields = fields or []
+        for n, f in enumerate(fields, 1):
+            # ein Feld: Antwort unter der Aufgaben-ID (wie bisher); mehrere: A1.2#1, A1.2#2 …
+            f["id"] = pid if len(fields) == 1 else f"{pid}#{n}"
+            f["label"] = f["label"] if len(fields) > 1 and f["label"] else (f"({n})" if len(fields) > 1 else "")
+            f["langLabel"] = LANG_LABEL.get(f["lang"], f["lang"])
         pages.append({"part": mn["part"], "partTitle": mn["part"], "main": mn["id"], "mainTitle": mn["title"],
-                      "id": uid(pid), "label": label, "sub": sub, "intro": intro,
-                      "question": render(q), "lang": "text" if learn else lang,
-                      "template": "" if learn else tpl, "learn": learn, "_schema": schema, "_refs": refs,
+                      "id": pid, "label": label, "sub": sub, "intro": intro,
+                      "question": render(q), "fields": fields,
+                      "lang": fields[0]["lang"] if fields else "text",
+                      "template": fields[0]["template"] if fields else "", "learn": learn, "_schema": schema, "_refs": refs,
                       "_qmd": "\n".join(q).strip(), "_intro_md": intro_md})
 
     for mn in mains:
@@ -1118,13 +1138,36 @@ def is_answered(text, template):
     return bool(text.strip()) and text.strip() != template.strip()
 
 
+def felder_beantwortet(p, answers):
+    return [is_answered(answers.get(f["id"], {}).get("text", ""), f["template"]) for f in p["fields"]]
+
+
+def task_done(p, answers):
+    """Beantwortet, wenn alle Felder der Aufgabe ausgefüllt sind."""
+    return not p["learn"] and all(felder_beantwortet(p, answers))
+
+
+def antwort_md(p, answers):
+    """Die Antworten einer Aufgabe als Markdown (bei mehreren Feldern mit deren Bezeichnung)."""
+    out, mehrere = [], len(p["fields"]) > 1
+    for f in p["fields"]:
+        text = answers.get(f["id"], {}).get("text", "")
+        if mehrere:
+            out += [f"**{f['label']}**", ""]
+        if is_answered(text, f["template"]):
+            fence = "````" if "```" in text else "```"
+            out += [fence + f["lang"], text.rstrip("\n"), fence, ""]
+        else:
+            out += ["_(leer)_", ""]
+    return out
+
+
 def load_answers(user, slug):
     return read_json(Bereich(user).antworten / f"{slug}.json", {"answers": {}})
 
 
 def count_done(blatt, answers):
-    return sum(1 for p in blatt["pages"] if not p["learn"]
-               and is_answered(answers.get(p["id"], {}).get("text", ""), p["template"]))
+    return sum(1 for p in blatt["pages"] if task_done(p, answers))
 
 
 def write_markdown(user, blatt, answers):
@@ -1138,12 +1181,7 @@ def write_markdown(user, blatt, answers):
             part = p["partTitle"]
             out += ["---", "", f"# {part}", ""]
         out += [f"## {p['label']} – {p['mainTitle']}", ""]
-        text = answers.get(p["id"], {}).get("text", "")
-        if is_answered(text, p["template"]):
-            fence = "````" if "```" in text else "```"
-            out += [fence + p["lang"], text.rstrip("\n"), fence, ""]
-        else:
-            out += ["_(leer)_", ""]
+        out += antwort_md(p, answers)
     atomic_write(Bereich(user).antworten / f"{blatt['slug']}_antworten.md", "\n".join(out))
 
 
@@ -1165,9 +1203,7 @@ def antworten_bericht(user, slug, von=None, nur_beantwortete=False):
            f"Gespeichert: {saved.get('saved') or 'noch nie'} · beantwortet: {count_done(b, ans)} / {len(tasks)}", ""]
     main = None
     for p in tasks:
-        text = ans.get(p["id"], {}).get("text", "")
-        done = is_answered(text, p["template"])
-        if nur_beantwortete and not done:
+        if nur_beantwortete and not any(felder_beantwortet(p, ans)):
             continue
         if p["main"] != main:
             main = p["main"]
@@ -1175,11 +1211,7 @@ def antworten_bericht(user, slug, von=None, nur_beantwortete=False):
             if p["_intro_md"]:
                 out += ["**Material zum Thema:**", "", p["_intro_md"], ""]
         out += [f"### {p['label']}", "", "**Aufgabe:**", "", p["_qmd"], "", "**Antwort:**", ""]
-        if done:
-            fence = "````" if "```" in text else "```"
-            out += [fence + p["lang"], text.rstrip("\n"), fence, ""]
-        else:
-            out += ["_(leer)_", ""]
+        out += antwort_md(p, ans)
     return "\n".join(out)
 
 
