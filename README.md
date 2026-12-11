@@ -42,18 +42,24 @@ Die Daten liegen im Volume `lernseiten-daten` und bleiben bei neuen Deployments 
 
 ## Benutzung
 
-- **Neues Blatt**: Titel und Adresse eintragen, „Anleitung kopieren“, einer KI geben, ihre Antwort einfügen, „Speichern“. Das Blatt ist sofort unter `/<slug>` da.
+- **Neues Blatt** (`/neu`): Anleitung kopieren, einer KI geben, Ergebnis einfügen, Freigabe wählen, speichern. Oder über den **KI-Zugang** (`/einstellungen`) die KI alles selbst machen lassen.
 - **Adressen (slugs) sind global eindeutig.** Wer einen slug zuerst belegt, dem gehört er.
-- **Freigabe**: privat, an bestimmte Benutzer geschickt oder global für alle Angemeldeten. Wer ein Blatt direkt an jemanden schickt, sieht dessen Antworten; bei globalen Blättern nicht.
-- **Antworten** speichert jede Person für sich, pro Aufgabe mit Zeitstempel, im Browser und auf dem Server. Mehrere Geräte werden zusammengeführt (neuester Stand pro Aufgabe gewinnt).
-- **Übernehmen**: Ein geteiltes oder globales Blatt als eigene Kopie anlegen, die man ändern und weiterschicken kann. **Ausblenden** nimmt fremde Blätter aus der Übersicht. **Neu beginnen** (auf dem Blatt) löscht die eigenen Antworten, auch auf anderen Geräten.
-- **Eingabefeld immer sichtbar**: Auf breiten Bildschirmen steht es rechts neben der Aufgabe, sonst bleibt es unten am Rand, während man die Aufgabe liest.
+- **Einstellungen pro Blatt** (`/<slug>/bearbeiten`, in der Übersicht „Einstellungen“):
+  - Freigabe: *Nur ich*, *Bestimmte Benutzer* (Auswahl aus allen Benutzern) oder *Alle (öffentlich)*. Gilt sofort.
+  - *Andere dürfen den Inhalt bearbeiten*: dann können alle, die das Blatt sehen, den Inhalt ändern. Freigabe, Adresse und Löschen bleiben beim Besitzer.
+  - Inhalt im Browser bearbeiten (Antworten bleiben, solange die Aufgaben-Nummern gleich bleiben), Adresse ändern, löschen.
+- **Löschen** entfernt das Blatt für alle. Wer es behalten will, **übernimmt** es vorher: eigene Kopie, die einem gehört und die man ändern, weitergeben oder veröffentlichen kann.
+- **Ausblenden** nimmt fremde Blätter aus der eigenen Übersicht.
+- **Antworten** speichert jede Person für sich, im Browser und auf dem Server; mehrere Geräte werden zusammengeführt. Wer ein Blatt direkt an jemanden schickt, sieht dessen Fortschritt und Antworten (bei öffentlichen Blättern nicht). **Neu beginnen** (Menü ⋯ auf dem Blatt) löscht die eigenen Antworten.
+- **KI** (Knopf auf dem Blatt) kopiert eine Frage zur aktuellen Aufgabe für die eigene KI, auch bei Blättern, die man geschickt bekommen hat.
+- **Eingabefeld immer sichtbar**: auf breiten Bildschirmen rechts neben der Aufgabe, sonst unten am Rand.
+- Passwörter: mindestens 1 Zeichen.
 
 ## MCP
 
 Einmal hinzufügen, dann erledigt die KI alles selbst: Blatt schreiben, slug wählen, speichern, für dich, bestimmte Benutzer oder alle veröffentlichen, ändern, umbenennen, korrigieren. Beispiel: „Mach mir eine Probeklausur zu Normalverteilungen unter statistik-probe und schick sie an anna und ben.“
 
-Token: `<passwort>_<username>`. Die Seite `/einstellungen` füllt alle Befehle mit deinem Token aus.
+Jeder Benutzer hat seinen eigenen Zugang: `<passwort>_<username>`. Die Seite **KI-Zugang** (`/einstellungen`) füllt alle Befehle damit aus.
 
 **Claude Code**
 
@@ -77,12 +83,13 @@ claude mcp add --transport http --scope user lernseiten https://lern.example.com
 | `format_anleitung` | Format und die Aufgaben-Regeln des Benutzers |
 | `blaetter_auflisten` | eigene, geteilte, globale und ausgeblendete Blätter mit Fortschritt (bei eigenen auch den der Empfänger) |
 | `slug_pruefen` | ist ein slug gültig und frei? sonst Vorschlag |
-| `blatt_speichern` | anlegen oder ersetzen; slug, Titel, Sichtbarkeit und Empfänger direkt als Parameter |
+| `blatt_speichern` | anlegen oder ersetzen (auch fremde mit Bearbeiten-Recht); slug, Titel, Sichtbarkeit, Empfänger, Bearbeiten-Recht als Parameter |
 | `blatt_umbenennen` | neue Adresse; Antworten und Freigaben ziehen mit |
-| `blatt_freigeben` | an Benutzer schicken, Freigabe entziehen, global/privat stellen |
+| `benutzer_auflisten` | alle Benutzernamen (zum Teilen) |
+| `blatt_freigeben` | an Benutzer schicken, Liste ersetzen, Freigabe entziehen, öffentlich/privat, Bearbeiten durch andere erlauben |
 | `blatt_kopieren` | sichtbares Blatt als eigene Kopie übernehmen (mit Anhang und eigenen Antworten) |
 | `blatt_ausblenden` | geteiltes/globales Blatt aus der eigenen Übersicht nehmen oder zurückholen |
-| `blatt_lesen` | Markdown eines sichtbaren Blatts |
+| `blatt_lesen` | Markdown eines sichtbaren Blatts samt Anhang (auch geteilte und öffentliche, z. B. um beim Lösen zu helfen) |
 | `blatt_loeschen` | eigenes Blatt samt Antworten löschen |
 | `antworten_lesen` | Aufgaben mit Antworten zum Korrigieren (eigene oder die der Empfänger) |
 | `antworten_zuruecksetzen` | eigene Antworten löschen, um neu zu beginnen |

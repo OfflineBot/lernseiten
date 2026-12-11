@@ -27,6 +27,7 @@ __CSS__
 .empty { color: var(--muted); font-size: 14.5px; }
 .user { color: var(--muted); font-size: 14px; align-self: center; margin-right: 4px; }
 .tile .row { flex-wrap: wrap; }
+.tile .slug .badge { font-family: var(--sans); margin-left: 4px; }
 details.hidden-list summary { cursor: pointer; list-style: none; }
 details.hidden-list summary::-webkit-details-marker { display: none; }
 details.hidden-list summary::before { content: "▸ "; }
@@ -38,7 +39,8 @@ details.hidden-list[open] summary::before { content: "▾ "; }
   <a class="brand" href="/"><div class="brand-dot"></div><div>Lernseiten<small>Übersicht</small></div></a>
   <div class="tools">
     <span class="user" id="user"></span>
-    <a class="btn primary" href="/einstellungen">+ Neues Blatt</a>
+    <a class="btn primary" href="/neu">+ Neues Blatt</a>
+    <a class="btn" href="/einstellungen">KI-Zugang</a>
     <button class="btn" id="themebtn"></button>
     <button class="btn" id="logout">Abmelden</button>
   </div>
@@ -62,42 +64,39 @@ details.hidden-list[open] summary::before { content: "▾ "; }
   }
   $('#user').textContent = D.user;
 
+  function badges(b, kind) {
+    var h = '';
+    if (b.sichtbarkeit === 'global') h += '<span class="badge global">öffentlich</span> ';
+    else if (kind === 'eigene') h += b.geteilt.length ? '<span class="badge geteilt">geteilt · ' + b.geteilt.length + '</span> ' : '<span class="badge">privat</span> ';
+    if (b.andere_bearbeiten) h += '<span class="badge edit">' + (kind === 'eigene' ? 'andere bearbeiten' : 'bearbeitbar') + '</span>';
+    return h;
+  }
   function card(b, kind) {
     var pct = b.tasks ? Math.round(100 * b.done / b.tasks) : 0;
-    var badge = b.sichtbarkeit === 'global' ? '<span class="badge global">global</span>'
-      : (kind === 'eigene' && b.geteilt.length ? '<span class="badge geteilt">geteilt</span>' : (kind === 'eigene' ? '<span class="badge">privat</span>' : ''));
     var h = '<div class="card tile" data-slug="' + esc(b.slug) + '">' +
       '<a class="open" href="/' + esc(b.slug) + '">' +
-      '<h2>' + esc(b.title) + ' ' + badge + '</h2>' +
-      '<p class="slug mono">/' + esc(b.slug) + '</p>' +
+      '<h2>' + esc(b.title) + '</h2>' +
+      '<p class="slug mono">/' + esc(b.slug) + ' ' + badges(b, kind) + '</p>' +
       (kind !== 'eigene' ? '<p class="who">von ' + esc(b.owner) + (kind === 'geteilt' ? ' · ' + esc(b.owner) + ' sieht deine Antworten' : '') + '</p>' : '') +
       (kind === 'eigene' && b.quelle ? '<p class="who">Kopie von /' + esc(b.quelle.slug) + (b.quelle.owner !== D.user ? ' (' + esc(b.quelle.owner) + ')' : '') + '</p>' : '') +
       (b.beschreibung || b.subtitle ? '<p class="desc muted">' + esc(b.beschreibung || b.subtitle) + '</p>' : '') +
       '<div class="bar"><div style="width:' + pct + '%"></div></div>' +
       '<div class="meta"><span>' + b.done + ' / ' + b.tasks + ' Aufgaben</span><span>' + when(b.saved) + '</span></div>' +
       '</a>';
-    if (kind === 'eigene') {
-      if (b.empfaenger.length) {
-        h += '<div class="empf">' + b.empfaenger.map(function (e) {
-          return esc(e.user) + ': ' + e.done + '/' + b.tasks;
-        }).join(' · ') + '</div>';
-      }
-      h += '<div class="row"><button class="btn" data-act="share">Freigabe</button>' +
-        '<button class="btn" data-act="copy">Kopieren</button>' +
-        '<button class="btn" data-act="del">Löschen</button></div>' +
-        '<div class="share" hidden>' +
-        '<label>Sichtbarkeit</label><select data-f="sicht"><option value="privat">privat (nur du und die unten genannten)</option>' +
-        '<option value="global">global (alle angemeldeten Benutzer)</option></select>' +
-        '<label>Geteilt mit (Benutzernamen, durch Komma getrennt)</label>' +
-        '<input type="text" data-f="namen" value="' + esc(b.geteilt.join(', ')) + '">' +
-        '<div class="actions"><button class="btn primary" data-act="save">Speichern</button><span data-f="msg"></span></div>' +
-        '</div>';
-    } else {
-      h += '<div class="row"><button class="btn" data-act="copy" title="Eigene Kopie anlegen, die du ändern und weiterschicken kannst">Übernehmen</button>' +
-        (kind === 'versteckt' ? '<button class="btn" data-act="show">Einblenden</button>'
-          : '<button class="btn" data-act="hide" title="Aus deiner Übersicht entfernen">Ausblenden</button>') + '</div>';
+    if (kind === 'eigene' && b.empfaenger.length) {
+      h += '<div class="empf">' + b.empfaenger.map(function (e) { return esc(e.user) + ': ' + e.done + '/' + b.tasks; }).join(' · ') + '</div>';
     }
-    return h + '</div>';
+    h += '<div class="row">';
+    if (kind === 'eigene') {
+      h += '<a class="btn" href="/' + esc(b.slug) + '/bearbeiten">Einstellungen</a>' +
+        '<button class="btn" data-act="copy">Kopieren</button>';
+    } else {
+      if (b.bearbeitbar) h += '<a class="btn" href="/' + esc(b.slug) + '/bearbeiten">Bearbeiten</a>';
+      h += '<button class="btn" data-act="copy" title="Eigene Kopie: gehört dann dir, du kannst sie ändern und weitergeben">Übernehmen</button>' +
+        (kind === 'versteckt' ? '<button class="btn" data-act="show">Einblenden</button>'
+          : '<button class="btn" data-act="hide" title="Aus deiner Übersicht entfernen">Ausblenden</button>');
+    }
+    return h + '</div></div>';
   }
   function section(title, list, kind, empty) {
     return '<div class="section-title">' + title + '</div>' +
@@ -105,7 +104,7 @@ details.hidden-list[open] summary::before { content: "▾ "; }
         : '<p class="empty">' + empty + '</p>');
   }
   var html = section('Meine Blätter', D.eigene, 'eigene',
-    'Noch keine eigenen Blätter. Unter <a href="/einstellungen">+ Neues Blatt</a> anlegen oder per MCP von einer KI erstellen lassen.');
+    'Noch keine eigenen Blätter. Unter <a href="/neu">+ Neues Blatt</a> anlegen oder per <a href="/einstellungen">KI-Zugang</a> von einer KI erstellen lassen.');
   if (D.geteilt.length) html += section('Mit mir geteilt', D.geteilt, 'geteilt', '');
   html += section('Global', D.global, 'global', 'Keine globalen Blätter.');
   if (D.ausgeblendet.length) {
@@ -118,21 +117,16 @@ details.hidden-list[open] summary::before { content: "▾ "; }
     }).join('');
   }
   $('#main').innerHTML = html;
-  D.eigene.forEach(function (b) {
-    var el = document.querySelector('.tile[data-slug="' + b.slug + '"]');
-    if (el) el.querySelector('[data-f="sicht"]').value = b.sichtbarkeit;
-  });
 
   $('#main').addEventListener('click', function (e) {
     var btn = e.target.closest('button[data-act]'); if (!btn) return;
     var tile = btn.closest('.tile'), slug = tile.dataset.slug, act = btn.dataset.act;
-    if (act === 'share') { var s = tile.querySelector('.share'); s.hidden = !s.hidden; return; }
     if (act === 'copy') {
       var vorschlag = (slug + '-' + D.user).slice(0, 41).replace(/-+$/, '');
       var neu = prompt('Adresse (slug) der Kopie. Sie gehört dann dir, ist privat und kann geändert und weitergeschickt werden:', vorschlag);
       if (neu === null) return;
       post('/api/blatt/kopieren', { slug: slug, neuer_slug: neu.trim().toLowerCase() }).then(function (r) {
-        if (r.ok) location.reload(); else alert(r.error);
+        if (r.ok) location.href = '/' + r.slug + '/bearbeiten'; else alert(r.error);
       });
       return;
     }
@@ -141,22 +135,6 @@ details.hidden-list[open] summary::before { content: "▾ "; }
         if (r.ok) location.reload(); else alert(r.error);
       });
       return;
-    }
-    if (act === 'del') {
-      if (!confirm('Blatt /' + slug + ' mit allen Antworten (auch die der Empfänger) löschen?')) return;
-      post('/api/blatt/loeschen', { slug: slug }).then(function (r) { if (r.ok) location.reload(); else alert(r.error); });
-      return;
-    }
-    if (act === 'save') {
-      var b = D.eigene.filter(function (x) { return x.slug === slug; })[0];
-      var namen = tile.querySelector('[data-f="namen"]').value.split(/[,\s]+/).filter(Boolean).map(function (x) { return x.toLowerCase(); });
-      var weg = b.geteilt.filter(function (x) { return namen.indexOf(x) < 0; });
-      var msg = tile.querySelector('[data-f="msg"]');
-      post('/api/blatt/freigeben', { slug: slug, sichtbarkeit: tile.querySelector('[data-f="sicht"]').value,
-        teilen_mit: namen, nicht_mehr_teilen_mit: weg }).then(function (r) {
-        if (r.ok) { location.reload(); return; }
-        msg.className = 'bad-line small'; msg.textContent = r.error;
-      });
     }
   });
 

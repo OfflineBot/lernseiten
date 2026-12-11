@@ -83,3 +83,39 @@ details summary { cursor: pointer; color: var(--muted); font-size: 14px; margin-
 }
 .badge.global { border-color: var(--c-k); color: var(--c-k); }
 .badge.geteilt { border-color: var(--warm); color: var(--warm); }
+.brand-dot { flex: none; }
+.badge.edit { border-color: var(--accent); color: var(--accent); }
+.toast {
+  position: fixed; left: 50%; bottom: 26px; transform: translateX(-50%); z-index: 50; max-width: min(560px, 92vw);
+  background: var(--surface); border: 1px solid var(--border-strong); border-radius: 12px; box-shadow: var(--shadow);
+  padding: 10px 16px; font-size: 14px; opacity: 0; pointer-events: none; transition: opacity .2s;
+}
+.toast.show { opacity: 1; }
+
+/* ---------- Freigabe-Auswahl ---------- */
+.t-modes { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-top: 10px; }
+.t-mode {
+  display: flex; flex-direction: column; gap: 2px; margin: 0; padding: 12px 14px; cursor: pointer;
+  border: 1px solid var(--border); border-radius: 12px; background: var(--surface-2); color: var(--text); font-size: 14.5px;
+}
+.t-mode input { position: absolute; opacity: 0; pointer-events: none; }
+.t-mode span { color: var(--muted); font-size: 12.5px; }
+.t-mode.on { border-color: var(--accent); background: var(--accent-soft); }
+.t-users { margin-top: 14px; }
+.t-label { font-size: 13.5px; color: var(--muted); margin-bottom: 6px; }
+.t-dd { position: relative; display: inline-block; min-width: 260px; }
+.t-dd-btn { width: 100%; justify-content: space-between; }
+.t-dd-menu {
+  position: absolute; z-index: 30; top: calc(100% + 6px); left: 0; width: max(100%, 280px); max-height: 320px; overflow: auto;
+  background: var(--surface); border: 1px solid var(--border-strong); border-radius: 12px; box-shadow: var(--shadow); padding: 10px;
+}
+.t-actions { display: flex; gap: 12px; margin: 8px 2px; }
+.t-actions button { background: none; border: 0; padding: 0; color: var(--accent); cursor: pointer; font-size: 13px; }
+.t-list label { display: flex; align-items: center; gap: 8px; margin: 0; padding: 6px 4px; color: var(--text); font-size: 14px; cursor: pointer; border-radius: 8px; }
+.t-list label:hover { background: var(--surface-2); }
+.t-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.t-chip { display: inline-flex; align-items: center; gap: 6px; padding: 2px 6px 2px 10px; border-radius: 99px; background: var(--surface-3); font-size: 13px; }
+.t-chip button { background: none; border: 0; color: var(--muted); cursor: pointer; padding: 0 4px; font-size: 14px; }
+.t-check { display: flex; align-items: center; gap: 8px; color: var(--text); font-size: 14.5px; margin-top: 16px; }
+.t-hint { font-size: 12.5px; color: var(--muted); margin: 4px 0 0 26px; }
+@media (max-width: 700px) { .t-modes { grid-template-columns: 1fr; } .t-dd { min-width: 0; width: 100%; } }

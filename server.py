@@ -61,12 +61,12 @@ def base_url():
 MAX_BODY = 4_000_000
 SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,40}$")
 USER_RE = re.compile(r"^[a-z0-9][a-z0-9-]{1,23}$")
-RESERVED = {"api", "einstellungen", "login", "logout", "mcp", "static", "favicon.ico", "index.html", "robots.txt"}
+RESERVED = {"api", "einstellungen", "login", "logout", "mcp", "neu", "static", "favicon.ico", "index.html", "robots.txt"}
 RESERVED_USERS = {"system", "admin", "root"}
 COOKIE = "lernseite_sitzung"
 SITZUNG_TAGE = 30
 PBKDF2_RUNDEN = 200_000
-MIN_PASSWORT = 8
+MIN_PASSWORT = 1
 LOCK = threading.Lock()
 MCP_VERSIONEN = ["2025-06-18", "2025-03-26", "2024-11-05"]
 
@@ -426,6 +426,7 @@ def meta_lesen(slug):
     m = read_json(BLAETTER / f"{slug}.json", {})
     meta = {"owner": m.get("owner") or "system", "sichtbarkeit": m.get("sichtbarkeit", "privat"),
             "geteilt": list(m.get("geteilt", [])), "erstellt": m.get("erstellt", "")}
+    meta["bearbeiten"] = bool(m.get("bearbeiten"))
     if isinstance(m.get("quelle"), dict):
         meta["quelle"] = {"slug": str(m["quelle"].get("slug", "")), "owner": str(m["quelle"].get("owner", ""))}
     return meta
@@ -465,6 +466,15 @@ def darf_sehen(user, meta):
     return meta["owner"] == user or meta["sichtbarkeit"] == "global" or user in meta["geteilt"]
 
 
+def darf_bearbeiten(user, meta):
+    """Besitzer immer; andere, wenn der Besitzer „andere dürfen bearbeiten“ eingeschaltet hat und sie es sehen."""
+    return meta["owner"] == user or (meta.get("bearbeiten", False) and darf_sehen(user, meta))
+
+
+def alle_benutzer():
+    return sorted(n for n in lade_nutzer() if n not in RESERVED_USERS)
+
+
 def nutzer_existiert(user):
     return user in lade_nutzer()
 
@@ -481,10 +491,23 @@ def namen_pruefen(namen, ich):
     return [n for n in namen if n != ich], ""
 
 
-def blatt_import(user, markdown, anhang="", save=False, overwrite=False, sichtbarkeit=None, teilen_mit=None):
+def blatt_import(user, markdown, anhang="", save=False, overwrite=False, sichtbarkeit=None, teilen_mit=None,
+                 andere_bearbeiten=None):
     """Prüft (und speichert) ein Blatt. Gemeinsam für Webseite und MCP."""
     text = clean_paste(str(markdown or ""))
     anhang_text = clean_paste(str(anhang)) if str(anhang or "").strip() else None
+    try:
+        kopf_slug = frontmatter(text)[0].get("slug", "").strip().lower()
+    except BlattFehler as e:
+        return {"ok": False, "error": str(e)}
+    if SLUG_RE.match(kopf_slug or "-") and (BLAETTER / f"{kopf_slug}.md").exists():
+        m0 = meta_lesen(kopf_slug)
+        if m0["owner"] != user and darf_bearbeiten(user, m0):  # fremdes Blatt, Bearbeiten erlaubt: nur Inhalt
+            if save and not overwrite:
+                return {"ok": False, "exists": True, "slug": kopf_slug, "owner": m0["owner"],
+                        "error": f"„{kopf_slug}“ gehört {m0['owner']}; du darfst es bearbeiten (zum Ersetzen: überschreiben)."}
+            r = blatt_inhalt_speichern(user, kopf_slug, text, anhang_text, save=save)
+            return {**r, "bearbeitbar": True} if r.get("ok") and not save else r
     try:
         if not frontmatter(text)[0].get("slug"):
             raise BlattFehler("Im Kopf fehlt „slug: …“.")
@@ -511,19 +534,69 @@ def blatt_import(user, markdown, anhang="", save=False, overwrite=False, sichtba
         if exists and not overwrite:
             return {**info, "ok": False, "error": f"Du hast schon ein Blatt mit dem slug „{slug}“ "
                                                   f"(zum Ersetzen: überschreiben)."}
+    with LOCK:
         meta = meta or {"owner": user, "sichtbarkeit": "privat", "geteilt": [],
                         "erstellt": datetime.now().isoformat(timespec="seconds")}
         if sichtbarkeit:
             meta["sichtbarkeit"] = sichtbarkeit
+        if andere_bearbeiten is not None:
+            meta["bearbeiten"] = bool(andere_bearbeiten)
         meta["geteilt"] = sorted(set(meta["geteilt"]) | set(neu_geteilt))
         if b["anhang_name"] and anhang_text:
             atomic_write(anhang_pfad(user, b["anhang_name"]), anhang_text)
         atomic_write(BLAETTER / f"{slug}.md", text)
         meta_schreiben(slug, meta)
-    return {**info, "saved": True, "sichtbarkeit": meta["sichtbarkeit"], "geteilt": meta["geteilt"]}
+    return {**info, "saved": True, "sichtbarkeit": meta["sichtbarkeit"], "geteilt": meta["geteilt"],
+            "andere_bearbeiten": meta.get("bearbeiten", False)}
 
 
-def blatt_freigeben(user, slug, sichtbarkeit=None, teilen_mit=None, nicht_mehr_teilen_mit=None):
+def anhang_anderswo(owner, name, slug):
+    """Andere Blätter desselben Besitzers, die denselben Anhang benutzen."""
+    out = []
+    for s2 in alle_slugs():
+        if s2 == slug or meta_lesen(s2)["owner"] != owner:
+            continue
+        try:
+            if frontmatter((BLAETTER / f"{s2}.md").read_text(encoding="utf-8"))[0].get("anhang", "").lower() == name:
+                out.append(s2)
+        except (OSError, BlattFehler):
+            pass
+    return out
+
+
+def blatt_inhalt_speichern(user, slug, markdown, anhang=None, save=True):
+    """Ersetzt den Inhalt eines Blatts (Besitzer oder Bearbeiter). slug und Freigabe bleiben."""
+    e = blatt_laden(slug)
+    if not e or not darf_bearbeiten(user, e["meta"]):
+        return {"ok": False, "error": f"Du darfst das Blatt „{slug}“ nicht bearbeiten."}
+    owner = e["meta"]["owner"]
+    try:
+        text = frontmatter_setzen(clean_paste(str(markdown or "")), slug=slug)
+        anhang_text = clean_paste(str(anhang)) if str(anhang or "").strip() else None
+        b = parse_blatt(text, owner, slug=slug, anhang_text=anhang_text)
+    except (BlattFehler, AttributeError) as ex:
+        return {"ok": False, "error": str(ex) if isinstance(ex, BlattFehler) else "Der Kopf (---) wird nicht geschlossen."}
+    info = {"ok": True, "slug": slug, "title": b["title"], "pages": len(b["pages"]), "tasks": b["tasks"],
+            "exists": True, "anhang": b["anhang_name"], "url": f"{base_url()}/{slug}", "owner": owner}
+    if b["anhang_name"] and anhang_text and owner != user:
+        andere = anhang_anderswo(owner, b["anhang_name"], slug)
+        if andere:
+            return {**info, "ok": False, "error": f"Der Anhang „{b['anhang_name']}“ wird auch von anderen Blättern "
+                                                  f"von {owner} benutzt ({', '.join(andere)}); nur {owner} kann ihn ändern."}
+    if not save:
+        return info
+    with LOCK:
+        if b["anhang_name"] and anhang_text:
+            atomic_write(anhang_pfad(owner, b["anhang_name"]), anhang_text)
+        atomic_write(BLAETTER / f"{slug}.md", text)
+        _CACHE.pop(slug, None)
+    meta = meta_lesen(slug)
+    return {**info, "saved": True, "sichtbarkeit": meta["sichtbarkeit"], "geteilt": meta["geteilt"],
+            "andere_bearbeiten": meta.get("bearbeiten", False)}
+
+
+def blatt_freigeben(user, slug, sichtbarkeit=None, teilen_mit=None, nicht_mehr_teilen_mit=None,
+                    geteilt=None, andere_bearbeiten=None):
     e = blatt_laden(slug)
     if not e or e["meta"]["owner"] != user:
         return {"ok": False, "error": f"Du hast kein Blatt mit dem slug „{slug}“."}
@@ -532,15 +605,23 @@ def blatt_freigeben(user, slug, sichtbarkeit=None, teilen_mit=None, nicht_mehr_t
     dazu, fehler = namen_pruefen(teilen_mit, user) if teilen_mit else ([], "")
     if fehler:
         return {"ok": False, "error": fehler}
+    if geteilt is not None:
+        liste, fehler = namen_pruefen(geteilt, user)
+        if fehler:
+            return {"ok": False, "error": fehler}
     weg = {str(n).strip().lower() for n in (re.split(r"[,\s]+", nicht_mehr_teilen_mit)
                                              if isinstance(nicht_mehr_teilen_mit, str) else nicht_mehr_teilen_mit or [])}
     with LOCK:
         meta = meta_lesen(slug)
         if sichtbarkeit:
             meta["sichtbarkeit"] = sichtbarkeit
-        meta["geteilt"] = sorted((set(meta["geteilt"]) | set(dazu)) - weg)
+        if andere_bearbeiten is not None:
+            meta["bearbeiten"] = bool(andere_bearbeiten)
+        basis = set(liste) if geteilt is not None else set(meta["geteilt"])
+        meta["geteilt"] = sorted((basis | set(dazu)) - weg)
         meta_schreiben(slug, meta)
-    return {"ok": True, "slug": slug, "sichtbarkeit": meta["sichtbarkeit"], "geteilt": meta["geteilt"]}
+    return {"ok": True, "slug": slug, "sichtbarkeit": meta["sichtbarkeit"], "geteilt": meta["geteilt"],
+            "andere_bearbeiten": meta["bearbeiten"], "url": f"{base_url()}/{slug}"}
 
 
 def blatt_loeschen(user, slug):
@@ -806,7 +887,8 @@ def uebersicht(user):
         item = {"slug": slug, "title": b["title"], "subtitle": b["subtitle"], "beschreibung": b["beschreibung"],
                 "owner": meta["owner"], "sichtbarkeit": meta["sichtbarkeit"], "tasks": b["tasks"],
                 "done": count_done(b, saved.get("answers", {})), "saved": saved.get("saved", ""),
-                "url": f"{base_url()}/{slug}", "mtime": e["file"].stat().st_mtime}
+                "url": f"{base_url()}/{slug}", "mtime": e["file"].stat().st_mtime,
+                "bearbeitbar": darf_bearbeiten(user, meta), "andere_bearbeiten": meta.get("bearbeiten", False)}
         if meta.get("quelle"):
             item["quelle"] = meta["quelle"]
         if meta["owner"] == user:
@@ -947,7 +1029,8 @@ def json_script(obj):
 
 def vorlage(name):
     text = (VORLAGE / name).read_text(encoding="utf-8")
-    return text.replace("__CSS__", (VORLAGE / "basis.css").read_text(encoding="utf-8"))
+    return (text.replace("__CSS__", (VORLAGE / "basis.css").read_text(encoding="utf-8"))
+            .replace("__TEILEN_JS__", (VORLAGE / "teilen.js").read_text(encoding="utf-8")))
 
 
 def page_blatt(user, e):
@@ -957,7 +1040,8 @@ def page_blatt(user, e):
     if meta["owner"] != user:
         sub = (sub + " · " if sub else "") + f"von {meta['owner']}"
     cfg = {"api": f"/api/{b['slug']}/answers", "key": f"{user}.{b['slug']}.v1", "file": b["slug"],
-           "title": b["title"], "subtitle": sub, "link": {"href": "/", "text": "Übersicht"}}
+           "title": b["title"], "subtitle": sub, "link": {"href": "/", "text": "Übersicht"},
+           "slug": b["slug"], "edit": darf_bearbeiten(user, meta), "owner": meta["owner"] == user}
     tpl = (VORLAGE / "blatt.html").read_text(encoding="utf-8")
     return (tpl.replace("__TITLE__", html.escape(b["title"]))
             .replace("__CONFIG__", json_script(cfg)).replace("__DATA__", json_script({"pages": pages, "schema": b["schema"]})))
@@ -967,12 +1051,31 @@ def page_start(user):
     return vorlage("start.html").replace("__DATA__", json_script({**uebersicht(user), "user": user}))
 
 
-def page_einstellungen(user):
+def page_neu(user):
     data = {"format": (VORLAGE / "format.md").read_text(encoding="utf-8"), "user": user, "public": base_url(),
-            "regeln": Bereich(user).einstellungen().get("regeln", ""), "min": MIN_PASSWORT,
-            "mcp": f"{base_url()}/mcp", "reserviert": sorted(RESERVED),
-            "eigene": [x["slug"] for x in uebersicht(user)["eigene"]]}
+            "regeln": Bereich(user).einstellungen().get("regeln", ""), "reserviert": sorted(RESERVED),
+            "eigene": [x["slug"] for x in uebersicht(user)["eigene"]], "benutzer": alle_benutzer()}
+    return vorlage("neu.html").replace("__DATA__", json_script(data))
+
+
+def page_einstellungen(user):
+    data = {"user": user, "public": base_url(), "min": MIN_PASSWORT, "mcp": f"{base_url()}/mcp"}
     return vorlage("einstellungen.html").replace("__DATA__", json_script(data))
+
+
+def page_bearbeiten(user, e):
+    meta = e["meta"]
+    text = e["file"].read_text(encoding="utf-8")
+    name = frontmatter(text)[0].get("anhang", "").lower() if "error" not in e else ""
+    ap = anhang_pfad(meta["owner"], name) if name and SLUG_RE.match(name) else None
+    data = {"user": user, "slug": e["file"].stem, "public": base_url(), "markdown": text,
+            "titel": e["blatt"]["title"] if "blatt" in e else e["file"].stem,
+            "anhang_name": name, "anhang": ap.read_text(encoding="utf-8") if ap and ap.exists() else "",
+            "owner": meta["owner"], "ich_besitzer": meta["owner"] == user, "sichtbarkeit": meta["sichtbarkeit"],
+            "geteilt": meta["geteilt"], "andere_bearbeiten": meta.get("bearbeiten", False),
+            "quelle": meta.get("quelle"), "benutzer": alle_benutzer(), "reserviert": sorted(RESERVED),
+            "fehler": e.get("error", "")}
+    return vorlage("bearbeiten.html").replace("__DATA__", json_script(data))
 
 
 def page_login():
@@ -996,13 +1099,20 @@ MCP_TOOLS = [
      "description": "Listet alle Blätter, die der Benutzer sehen darf: eigene (mit Freigabe und Fortschritt der "
                     "Empfänger), mit ihm geteilte, globale und ausgeblendete, jeweils mit Adresse und eigenem Fortschritt.",
      "inputSchema": {"type": "object", "properties": {}}},
+    {"name": "benutzer_auflisten",
+     "description": "Listet alle Benutzernamen (zum Teilen mit teilen_mit/geteilt).",
+     "inputSchema": {"type": "object", "properties": {}}},
     {"name": "blatt_lesen",
-     "description": "Liefert den Markdown-Quelltext eines sichtbaren Blatts.",
+     "description": "Liefert den Markdown-Quelltext eines sichtbaren Blatts (eigen, geteilt oder global), am Ende "
+                    "gefolgt vom Anhang, falls es einen gibt. Damit kann man dem Benutzer bei den Aufgaben helfen "
+                    "oder das Blatt bearbeiten.",
      "inputSchema": {"type": "object", "properties": {"slug": SLUG_PROP}, "required": ["slug"]}},
     {"name": "blatt_speichern",
      "description": "Prüft ein Blatt im Format aus format_anleitung und speichert es. slugs sind global eindeutig: "
                     "Ist der slug schon von jemand anderem belegt, kommt ein Fehler und ein anderer slug muss gewählt "
-                    "werden. Neue Blätter sind privat, außer sichtbarkeit/teilen_mit sagen etwas anderes.",
+                    "werden. Neue Blätter sind privat, außer sichtbarkeit/teilen_mit sagen etwas anderes. Ein fremdes "
+                    "Blatt, bei dem „andere dürfen bearbeiten“ an ist, lässt sich mit ueberschreiben=true im Inhalt ändern "
+                    "(Freigabe bleibt beim Besitzer).",
      "inputSchema": {"type": "object", "properties": {
          "markdown": {"type": "string", "description": "Die komplette Datei im Format aus format_anleitung."},
          "slug": {"type": "string", "description": "Optional: Adresse (a–z, 0–9, -); ersetzt den slug im Kopf."},
@@ -1014,7 +1124,8 @@ MCP_TOOLS = [
          "nur_pruefen": {"type": "boolean", "description": "true prüft nur und speichert nichts."},
          "sichtbarkeit": {"type": "string", "enum": ["privat", "global"],
                           "description": "global = für alle angemeldeten Benutzer sichtbar."},
-         "teilen_mit": NAMEN_PROP},
+         "teilen_mit": NAMEN_PROP,
+         "andere_bearbeiten": {"type": "boolean", "description": "true: alle, die das Blatt sehen, dürfen den Inhalt bearbeiten."}},
          "required": ["markdown"]}},
     {"name": "slug_pruefen",
      "description": "Prüft, ob ein slug gültig und noch frei ist; schlägt sonst einen freien vor.",
@@ -1026,13 +1137,15 @@ MCP_TOOLS = [
          "slug": SLUG_PROP, "neuer_slug": {"type": "string", "description": "Die neue Adresse."}},
          "required": ["slug", "neuer_slug"]}},
     {"name": "blatt_freigeben",
-     "description": "Ändert die Freigabe eines eigenen Blatts: an Benutzer schicken, Freigabe entziehen oder "
-                    "global/privat stellen.",
+     "description": "Ändert die Freigabe eines eigenen Blatts: an Benutzer schicken, Freigabe entziehen, "
+                    "global (öffentlich für alle Benutzer) oder privat stellen, Bearbeiten durch andere erlauben.",
      "inputSchema": {"type": "object", "properties": {
          "slug": SLUG_PROP,
          "sichtbarkeit": {"type": "string", "enum": ["privat", "global"]},
          "teilen_mit": NAMEN_PROP,
-         "nicht_mehr_teilen_mit": NAMEN_PROP},
+         "nicht_mehr_teilen_mit": NAMEN_PROP,
+         "geteilt": {**NAMEN_PROP, "description": "Optional: die komplette neue Empfängerliste (ersetzt die alte)."},
+         "andere_bearbeiten": {"type": "boolean", "description": "true: alle, die das Blatt sehen, dürfen den Inhalt bearbeiten."}},
          "required": ["slug"]}},
     {"name": "blatt_loeschen",
      "description": "Löscht ein eigenes Blatt samt allen Antworten dazu. Der slug wird wieder frei.",
@@ -1089,9 +1202,12 @@ def mcp_anleitung(user):
             f"Benutzers schreiben; einen sprechenden slug wählen und mit slug_pruefen prüfen (slugs sind für alle "
             f"Benutzer eindeutig). 3) blatt_speichern mit markdown und slug; veröffentlichen gleich dabei: "
             f"sichtbarkeit=\"global\" für alle Benutzer, teilen_mit=[namen] für bestimmte Benutzer, sonst privat. "
-            f"4) Dem Benutzer die Adresse aus der Antwort ({base_url()}/<slug>) nennen.\n"
+            f"4) Dem Benutzer die Adresse aus der Antwort ({base_url()}/<slug>) nennen. Benutzernamen fürs Teilen: "
+            f"benutzer_auflisten.\n"
+            f"Hilfe beim Lösen: Blätter, die mit dem Benutzer geteilt oder global sind, mit blatt_lesen holen und seine "
+            f"Antworten mit antworten_lesen; die Aufgaben-Nummern (z. B. A1.2) stehen im Blatt.\n"
             f"Ändern: blatt_lesen, anpassen, blatt_speichern mit ueberschreiben=true (Antworten bleiben, solange die "
-            f"Aufgaben-Nummern gleich bleiben). Adresse ändern: blatt_umbenennen. Freigabe ändern oder entziehen: "
+            f"Aufgaben-Nummern gleich bleiben); geht bei eigenen Blättern und bei fremden mit „andere dürfen bearbeiten“. Bearbeiten durch andere erlauben: blatt_freigeben mit andere_bearbeiten=true. Adresse ändern: blatt_umbenennen. Freigabe ändern oder entziehen: "
             f"blatt_freigeben. Blätter anderer als eigene Kopie: blatt_kopieren. Überblick: blaetter_auflisten. "
             f"Korrigieren: antworten_lesen (eigene oder die der Empfänger). Löschen nur auf ausdrücklichen Wunsch.")
 
@@ -1107,11 +1223,21 @@ def mcp_call(user, name, args):
         return mcp_format(user), False
     if name == "blaetter_auflisten":
         return j({"benutzer": user, **uebersicht(user)}), False
+    if name == "benutzer_auflisten":
+        return j({"benutzer": alle_benutzer(), "ich": user}), False
     if name == "blatt_lesen":
         e = blatt_laden(slug)
         if not e or not darf_sehen(user, e["meta"]):
             return f"Kein Blatt mit dem slug „{slug}“.", True
-        return e["file"].read_text(encoding="utf-8"), False
+        text = e["file"].read_text(encoding="utf-8")
+        meta = e["meta"]
+        kopf = (f"<!-- Besitzer: {meta['owner']} · Sichtbarkeit: {meta['sichtbarkeit']} · "
+                f"du darfst bearbeiten: {'ja' if darf_bearbeiten(user, meta) else 'nein'} -->\n")
+        name_a = frontmatter(text)[0].get("anhang", "").lower()
+        ap = anhang_pfad(meta["owner"], name_a) if name_a and SLUG_RE.match(name_a) else None
+        if ap and ap.exists():
+            text += f"\n\n<!-- ===== Anhang „{name_a}“ (beim Speichern als anhang übergeben) ===== -->\n" + ap.read_text(encoding="utf-8")
+        return kopf + text, False
     if name == "slug_pruefen":
         return j(slug_pruefen(user, slug)), False
     if name == "blatt_umbenennen":
@@ -1128,11 +1254,12 @@ def mcp_call(user, name, args):
                 return "Der Kopf (zwischen den beiden ---) wird nicht geschlossen.", True
         r = blatt_import(user, md, args.get("anhang", ""),
                          save=not args.get("nur_pruefen"), overwrite=bool(args.get("ueberschreiben")),
-                         sichtbarkeit=args.get("sichtbarkeit"), teilen_mit=args.get("teilen_mit"))
+                         sichtbarkeit=args.get("sichtbarkeit"), teilen_mit=args.get("teilen_mit"),
+                         andere_bearbeiten=args.get("andere_bearbeiten"))
         return j(r), not r["ok"]
     if name == "blatt_freigeben":
         r = blatt_freigeben(user, slug, args.get("sichtbarkeit"), args.get("teilen_mit"),
-                            args.get("nicht_mehr_teilen_mit"))
+                            args.get("nicht_mehr_teilen_mit"), args.get("geteilt"), args.get("andere_bearbeiten"))
         return j(r), not r["ok"]
     if name == "blatt_loeschen":
         r = blatt_loeschen(user, slug)
@@ -1266,11 +1393,23 @@ class Handler(BaseHTTPRequestHandler):
         if not user:
             if path.startswith("/api/"):
                 return self.send_json(401, {"error": "nicht angemeldet"})
-            return self.redirect("/login" + (f"?next={path}" if SLUG_RE.match(path.strip("/")) else ""))
+            nxt = re.match(r"^/[a-z0-9-]*(/bearbeiten)?$", path)
+            return self.redirect("/login" + (f"?next={path}" if nxt and path != "/" else ""))
         if path in ("/", "/index.html"):
             return self.page(page_start(user))
         if path.rstrip("/") == "/einstellungen":
             return self.page(page_einstellungen(user))
+        if path.rstrip("/") == "/neu":
+            return self.page(page_neu(user))
+        if path == "/api/benutzer":
+            return self.send_json(200, {"benutzer": alle_benutzer()})
+        m = re.match(r"^/([a-z0-9-]+)/bearbeiten/?$", path)
+        if m:
+            e = blatt_laden(m.group(1)) if SLUG_RE.match(m.group(1)) else None
+            if e and darf_bearbeiten(user, e["meta"]):
+                return self.page(page_bearbeiten(user, e))
+            return self.page(f"<p>Du darfst „{esc(m.group(1))}“ nicht bearbeiten. Mit „Übernehmen“ in der Übersicht "
+                             f"bekommst du eine eigene Kopie.</p><p><a href=\"/\">Zur Übersicht</a></p>", 403)
         m = re.match(r"^/api/([a-z0-9-]+)/answers$", path)
         if m:
             return self.send_json(200, load_answers(user, m.group(1)) if SLUG_RE.match(m.group(1)) else {"answers": {}})
@@ -1322,10 +1461,17 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json(200, blatt_import(
                 user, payload.get("markdown", ""), payload.get("anhang", ""), save=path.endswith("speichern"),
                 overwrite=bool(payload.get("overwrite")), sichtbarkeit=payload.get("sichtbarkeit"),
-                teilen_mit=payload.get("teilen_mit")))
+                teilen_mit=payload.get("teilen_mit"), andere_bearbeiten=payload.get("andere_bearbeiten")))
+        if path == "/api/blatt/inhalt":
+            return self.send_json(200, blatt_inhalt_speichern(user, str(payload.get("slug", "")).lower(),
+                                                              payload.get("markdown", ""), payload.get("anhang"),
+                                                              save=not payload.get("nur_pruefen")))
+        if path == "/api/blatt/umbenennen":
+            return self.send_json(200, blatt_umbenennen(user, str(payload.get("slug", "")).lower(), payload.get("neuer_slug")))
         if path == "/api/blatt/freigeben":
             return self.send_json(200, blatt_freigeben(user, str(payload.get("slug", "")), payload.get("sichtbarkeit"),
-                                                       payload.get("teilen_mit"), payload.get("nicht_mehr_teilen_mit")))
+                                                       payload.get("teilen_mit"), payload.get("nicht_mehr_teilen_mit"),
+                                                       payload.get("geteilt"), payload.get("andere_bearbeiten")))
         if path == "/api/blatt/loeschen":
             return self.send_json(200, blatt_loeschen(user, str(payload.get("slug", ""))))
         if path == "/api/blatt/kopieren":

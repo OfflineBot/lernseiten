@@ -300,6 +300,21 @@
   .link { background: none; border: none; color: var(--muted); cursor: pointer; text-decoration: underline; text-underline-offset: 3px; padding: 0; font-size: 13px; }
   .link:hover { color: var(--text); }
 
+  [hidden] { display: none !important; }
+  .menu-pop {
+    position: fixed; top: 58px; right: 14px; z-index: 30; min-width: 250px; padding: 6px;
+    display: flex; flex-direction: column; background: var(--surface); border: 1px solid var(--border-strong);
+    border-radius: 12px; box-shadow: var(--shadow);
+  }
+  .menu-pop button { text-align: left; background: none; border: 0; padding: 9px 12px; border-radius: 8px; cursor: pointer; font-size: 14px; }
+  .menu-pop button:hover { background: var(--surface-2); }
+  .toast {
+    position: fixed; left: 50%; bottom: 76px; transform: translateX(-50%); z-index: 40; max-width: min(560px, 92vw);
+    background: var(--surface); border: 1px solid var(--border-strong); border-radius: 12px; box-shadow: var(--shadow);
+    padding: 10px 16px; font-size: 14px; opacity: 0; pointer-events: none; transition: opacity .2s;
+  }
+  .toast.show { opacity: 1; }
+
   /* ---------- Eingabe bleibt beim Lesen sichtbar ---------- */
   @media (min-width: 1180px) {
     .card.task { display: grid; grid-template-columns: minmax(0, 1fr) minmax(360px, 42%); gap: 0 36px; align-items: start; }
@@ -384,9 +399,9 @@
     <div class="tools">
       <a class="btn" id="switchlink" href="/"></a>
       <button class="btn" id="schemabtn" title="Anhang anzeigen">Anhang</button>
-      <button class="btn" id="exportbtn" title="Antworten als Datei herunterladen">Export</button>
-      <button class="btn" id="resetbtn" title="Alle eigenen Antworten zu diesem Blatt löschen">Neu beginnen</button>
-      <button class="btn" id="themebtn" title="Hell/Dunkel umschalten"></button>
+      <button class="btn" id="kibtn" title="Frage zur aktuellen Aufgabe für deine KI kopieren">KI</button>
+      <a class="btn" id="editlink" href="#" hidden>Bearbeiten</a>
+      <button class="btn" id="menubtn" title="Mehr">⋯</button>
     </div>
   </header>
   <nav class="nav" id="nav"></nav>
@@ -399,6 +414,12 @@
     </footer>
   </main>
 </div>
+<div class="menu-pop" id="menupop" hidden>
+  <button id="exportbtn">Antworten exportieren</button>
+  <button id="resetbtn">Neu beginnen (eigene Antworten löschen)</button>
+  <button id="themebtn"></button>
+</div>
+<div class="toast" id="toast"></div>
 <div class="backdrop" id="backdrop"></div>
 <aside class="drawer" id="drawer" aria-label="Anhang">
   <div class="drawer-head">Anhang<button class="btn icon" id="drawerclose" title="Schließen">✕</button></div>
@@ -687,7 +708,7 @@
     localStorage.setItem('lernseite.nav', c ? 'collapsed' : 'open');
   });
   function themeLabel() {
-    $('#themebtn').textContent = document.documentElement.dataset.theme === 'dark' ? 'Hell' : 'Dunkel';
+    $('#themebtn').textContent = document.documentElement.dataset.theme === 'dark' ? 'Helles Design' : 'Dunkles Design';
   }
   themeLabel();
   $('#themebtn').addEventListener('click', function () {
@@ -705,6 +726,37 @@
     a.click();
     setTimeout(function () { URL.revokeObjectURL(a.href); }, 1000);
   });
+  // ---------- KI, Bearbeiten, Menü ----------
+  function toast(text) {
+    var t = $('#toast'); t.textContent = text; t.classList.add('show');
+    clearTimeout(toast.timer); toast.timer = setTimeout(function () { t.classList.remove('show'); }, 4200);
+  }
+  function copyText(text) {
+    if (navigator.clipboard && window.isSecureContext) return navigator.clipboard.writeText(text);
+    return new Promise(function (ok, fail) {
+      var ta = document.createElement('textarea');
+      ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0';
+      document.body.appendChild(ta); ta.select();
+      try { document.execCommand('copy') ? ok() : fail(); } catch (e) { fail(e); }
+      document.body.removeChild(ta);
+    });
+  }
+  if (CFG.edit) { $('#editlink').hidden = false; $('#editlink').href = '/' + CFG.slug + '/bearbeiten'; }
+  $('#kibtn').addEventListener('click', function () {
+    var p = PAGES[current];
+    var wo = 'im Lernseiten-Blatt „' + CFG.title + '“ (slug: ' + CFG.slug + ')';
+    var text = p.learn
+      ? 'Erklär mir das Thema ' + p.main + ' „' + p.mainTitle + '“ ' + wo + '. Lies das Blatt dafür mit dem Lernseiten-Tool blatt_lesen.'
+      : 'Hilf mir bei Aufgabe ' + p.label + ' ' + wo + '. Lies das Blatt mit dem Lernseiten-Tool blatt_lesen und meine bisherige Antwort mit antworten_lesen.';
+    flush();
+    copyText(text).then(function () {
+      toast('Frage kopiert: in den Chat mit deiner KI einfügen. Noch kein KI-Zugang? Übersicht → KI-Zugang.');
+    }, function () { prompt('Kopieren und in den KI-Chat einfügen:', text); });
+  });
+  $('#menubtn').addEventListener('click', function (e) { e.stopPropagation(); $('#menupop').hidden = !$('#menupop').hidden; });
+  document.addEventListener('click', function (e) { if (!$('#menupop').contains(e.target)) $('#menupop').hidden = true; });
+  $('#menupop').addEventListener('click', function (e) { if (e.target.closest('button')) setTimeout(function () { $('#menupop').hidden = true; }, 0); });
+
   $('#resetbtn').addEventListener('click', function () {
     if (!confirm('Alle deine Antworten zu diesem Blatt löschen und neu beginnen? (Vorher ggf. „Export“.)')) return;
     if (!SERVER) { wipe(state.gen || 0); return; }

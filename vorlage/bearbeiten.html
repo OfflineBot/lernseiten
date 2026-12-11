@@ -1,0 +1,188 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Einstellungen · Lernseiten</title>
+<script>document.documentElement.dataset.theme = localStorage.getItem('lernseite.theme') || 'dark';</script>
+<style>
+__CSS__
+.wrap { max-width: 1080px; }
+.step { margin-bottom: 22px; }
+.head { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; margin-bottom: 4px; }
+.head .slug { color: var(--c-f); }
+.actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 14px; }
+.status { font-size: 13.5px; min-height: 1.3em; }
+#md { min-height: 460px; }
+#anhang { min-height: 200px; }
+.danger { border-color: var(--red); }
+.danger h2 { color: var(--red); }
+.btn.red { border-color: var(--red); color: var(--red); }
+.inline { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.inline input { max-width: 340px; }
+.note { background: var(--surface-2); border: 1px solid var(--border); border-radius: 12px; padding: 12px 14px; font-size: 14px; }
+</style>
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="/"><div class="brand-dot"></div><div>Lernseiten<small>Blatt-Einstellungen</small></div></a>
+  <div class="tools">
+    <a class="btn" href="/">← Übersicht</a>
+    <a class="btn primary" id="open" href="#">Öffnen</a>
+    <button class="btn" id="themebtn"></button>
+  </div>
+</header>
+<main class="wrap">
+  <div class="head"><h1 id="titel"></h1><span class="mono slug" id="slug"></span></div>
+  <p class="lead" id="lead"></p>
+  <div class="card err step" id="fehler" hidden></div>
+
+  <section class="card step" id="freigabe" hidden>
+    <h2>Freigabe</h2>
+    <p class="small muted" style="margin:4px 0 0">Änderungen gelten sofort.</p>
+    <div id="teilen"></div>
+    <div class="status" id="tstatus" style="margin-top:12px"></div>
+  </section>
+
+  <section class="card step">
+    <h2>Inhalt bearbeiten</h2>
+    <p class="small muted" style="margin:4px 0 10px">Format wie beim Anlegen. Bleiben die Aufgaben-Nummern (z. B. A1.2) gleich, bleiben auch alle Antworten erhalten.
+      Die Adresse ändert man unten, nicht im Kopf. Speichern: Strg+S.</p>
+    <textarea id="md" spellcheck="false"></textarea>
+    <details id="anhangbox"><summary id="anhangsum">Anhang</summary>
+      <textarea id="anhang" spellcheck="false" placeholder="## Abschnitt&#10;| Spalte | … |"></textarea>
+    </details>
+    <div class="actions">
+      <button class="btn" id="check">Prüfen</button>
+      <button class="btn primary" id="save">Speichern</button>
+      <span class="status" id="istatus"></span>
+    </div>
+  </section>
+
+  <section class="card step" id="adresse" hidden>
+    <h2>Adresse</h2>
+    <p class="small muted" style="margin:4px 0 10px">Antworten und Freigaben ziehen mit. Die alte Adresse funktioniert danach nicht mehr.</p>
+    <div class="inline"><span class="mono muted" id="base"></span><input type="text" class="mono" id="neuslug">
+      <button class="btn" id="rename">Umbenennen</button><span class="status" id="rstatus"></span></div>
+  </section>
+
+  <section class="card step danger" id="loeschen" hidden>
+    <h2>Löschen</h2>
+    <p class="small muted" style="margin:4px 0 10px">Das Blatt ist dann für alle weg, mit allen Antworten. Wer es behalten will, muss es vorher „übernehmen“ (eigene Kopie).</p>
+    <button class="btn red" id="del">Blatt löschen</button>
+  </section>
+</main>
+<script type="application/json" id="data">__DATA__</script>
+<script>
+__TEILEN_JS__
+(function () {
+  var D = JSON.parse(document.getElementById('data').textContent);
+  function $(s) { return document.querySelector(s); }
+  function esc(s) { return String(s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
+  function post(url, body) {
+    return fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+      .then(function (r) { return r.json(); });
+  }
+  function status(el, ok, text) { el.className = 'status ' + (ok === null ? 'muted' : ok ? 'ok-line' : 'bad-line'); el.textContent = text; }
+
+  document.title = D.titel + ' · Einstellungen';
+  $('#titel').textContent = D.titel;
+  $('#slug').textContent = '/' + D.slug;
+  $('#open').href = '/' + D.slug;
+  $('#lead').innerHTML = D.ich_besitzer
+    ? 'Dein Blatt' + (D.quelle ? ' (Kopie von /' + esc(D.quelle.slug) + (D.quelle.owner !== D.user ? ', ' + esc(D.quelle.owner) : '') + ')' : '') + '.'
+    : 'Blatt von <b>' + esc(D.owner) + '</b>. ' + esc(D.owner) + ' erlaubt anderen, den Inhalt zu bearbeiten; Freigabe, Adresse und Löschen bleiben bei ' + esc(D.owner) + '.';
+  if (D.fehler) { $('#fehler').hidden = false; $('#fehler').innerHTML = '<b>Das Blatt ist gerade nicht lesbar:</b> ' + esc(D.fehler); }
+
+  // ---------- Freigabe ----------
+  if (D.ich_besitzer) {
+    ['#freigabe', '#adresse', '#loeschen'].forEach(function (s) { $(s).hidden = false; });
+    var timer = null;
+    Teilen($('#teilen'), {
+      benutzer: D.benutzer, ich: D.user, sichtbarkeit: D.sichtbarkeit, geteilt: D.geteilt, andere_bearbeiten: D.andere_bearbeiten,
+      onChange: function (v) {
+        status($('#tstatus'), null, 'Speichert …');
+        clearTimeout(timer);
+        timer = setTimeout(function () {
+          post('/api/blatt/freigeben', { slug: D.slug, sichtbarkeit: v.sichtbarkeit, geteilt: v.geteilt, andere_bearbeiten: v.andere_bearbeiten })
+            .then(function (r) {
+              if (!r.ok) return status($('#tstatus'), false, r.error);
+              var wer = r.sichtbarkeit === 'global' ? 'Öffentlich für alle Benutzer'
+                : (r.geteilt.length ? 'Geteilt mit ' + r.geteilt.join(', ') : 'Nur für dich');
+              if (r.sichtbarkeit === 'global' && r.geteilt.length) wer += ', direkt geschickt an ' + r.geteilt.join(', ');
+              status($('#tstatus'), true, '✓ ' + wer + (r.andere_bearbeiten ? ' · andere dürfen bearbeiten' : '') + '.');
+            }).catch(function () { status($('#tstatus'), false, 'Server nicht erreichbar.'); });
+        }, 350);
+      }
+    });
+  }
+
+  // ---------- Inhalt ----------
+  $('#md').value = D.markdown;
+  $('#anhang').value = D.anhang;
+  function anhangName() { var m = $('#md').value.match(/^anhang:\s*([a-z0-9-]+)\s*$/mi); return m ? m[1].toLowerCase() : ''; }
+  function anhangBox() {
+    var n = anhangName();
+    $('#anhangbox').hidden = !n;
+    $('#anhangsum').textContent = 'Anhang „' + n + '“';
+  }
+  anhangBox();
+  $('#md').addEventListener('input', anhangBox);
+  var dirty = false;
+  ['#md', '#anhang'].forEach(function (s) { $(s).addEventListener('input', function () { dirty = true; status($('#istatus'), null, 'Nicht gespeichert'); }); });
+  window.addEventListener('beforeunload', function (e) { if (dirty) { e.preventDefault(); e.returnValue = ''; } });
+  function inhalt(save) {
+    status($('#istatus'), null, '…');
+    post('/api/blatt/inhalt', { slug: D.slug, markdown: $('#md').value, anhang: anhangName() ? $('#anhang').value : '', nur_pruefen: !save })
+      .then(function (r) {
+        if (!r.ok) return status($('#istatus'), false, '✗ ' + r.error);
+        if (save) { dirty = false; $('#titel').textContent = r.title; }
+        status($('#istatus'), true, '✓ ' + r.tasks + ' Aufgaben, ' + r.pages + ' Seiten' + (save ? ' · gespeichert' : ' · in Ordnung'));
+      }).catch(function () { status($('#istatus'), false, 'Server nicht erreichbar.'); });
+  }
+  $('#check').addEventListener('click', function () { inhalt(false); });
+  $('#save').addEventListener('click', function () { inhalt(true); });
+  document.addEventListener('keydown', function (e) {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); inhalt(true); }
+  });
+  $('#md').addEventListener('keydown', function (e) {
+    if (e.key === 'Tab' && !e.shiftKey) { e.preventDefault(); document.execCommand('insertText', false, '  '); }
+  });
+
+  // ---------- Adresse ----------
+  $('#base').textContent = D.public + '/';
+  $('#neuslug').value = D.slug;
+  $('#rename').addEventListener('click', function () {
+    var neu = $('#neuslug').value.trim().toLowerCase();
+    if (neu === D.slug) return;
+    if (dirty && !confirm('Ungespeicherte Änderungen am Inhalt gehen verloren. Trotzdem umbenennen?')) return;
+    post('/api/blatt/umbenennen', { slug: D.slug, neuer_slug: neu }).then(function (r) {
+      if (!r.ok) return status($('#rstatus'), false, r.error);
+      dirty = false;
+      location.href = '/' + r.slug + '/bearbeiten';
+    });
+  });
+
+  // ---------- Löschen ----------
+  $('#del').addEventListener('click', function () {
+    if (!confirm('„' + D.titel + '“ (/' + D.slug + ') für alle löschen, mit allen Antworten?')) return;
+    post('/api/blatt/loeschen', { slug: D.slug }).then(function (r) {
+      if (!r.ok) return alert(r.error);
+      dirty = false;
+      location.href = '/';
+    });
+  });
+
+  var tb = $('#themebtn');
+  function label() { tb.textContent = document.documentElement.dataset.theme === 'dark' ? 'Hell' : 'Dunkel'; }
+  label();
+  tb.addEventListener('click', function () {
+    var r = document.documentElement;
+    r.dataset.theme = r.dataset.theme === 'dark' ? 'light' : 'dark';
+    localStorage.setItem('lernseite.theme', r.dataset.theme);
+    label();
+  });
+})();
+</script>
+</body>
+</html>
