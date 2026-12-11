@@ -54,7 +54,7 @@ details.hidden-list[open] summary::before { content: "▾ "; }
   <div class="tools">
     <span class="user" id="user"></span>
     <a class="btn primary" href="/neu" id="neulink">+ Neues Blatt</a>
-    <a class="btn" href="/lernstand" id="lslink" hidden>Lernstand</a>
+    <a class="btn" href="/lernstand">Lernstand</a>
     <a class="btn" href="/einstellungen">KI-Zugang</a>
     <button class="btn" id="themebtn"></button>
     <button class="btn" id="logout">Abmelden</button>
@@ -78,7 +78,6 @@ details.hidden-list[open] summary::before { content: "▾ "; }
       .then(function (r) { return r.json(); });
   }
   $('#user').textContent = D.user;
-  if (D.lernstand) $('#lslink').hidden = false;
   if (D.bereich) {
     document.title = '/' + D.bereich + ' · Lernseiten';
     $('#backbtn').hidden = false;

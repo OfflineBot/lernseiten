@@ -102,7 +102,7 @@ claude mcp add --transport http --scope user lernseiten https://lern.example.com
 Pro Benutzer, wie der noodle tracker: pro Modul (Fach) zwei Notizen, **meine** (eigene Einschätzung) und **ki** (was die KI aus der Arbeit schließt), dazu eine **allgemeine Notiz** und **Regeln** dafür, wie die KI den Lernstand führen soll. Seite: `/lernstand` (lesen, bearbeiten, Module anlegen, umbenennen, löschen; Änderungen der KI erscheinen beim Zurückkehren in den Tab).
 
 - **Unabhängig von den Blättern:** eigene MCP-Adresse `/lernstand/mcp` mit nur den Lernstand-Tools, gleicher Schlüssel. Geht auch, wenn man nie ein Blatt anlegt, z. B. für Lernen im Chat.
-- **Optional:** Ist der Lernstand eingeschaltet (Schalter auf `/lernstand`; der erste Eintrag schaltet ihn ein, solange man nie entschieden hat), erscheint er in der Übersicht und die normale Verbindung `/mcp` bekommt die Lernstand-Tools dazu. Aus: nur `/lernstand` und `/lernstand/mcp`.
+- **Optional:** Die Seite ist über den Knopf **Lernstand** in der Übersicht immer erreichbar. Ist der Schalter auf `/lernstand` an (der erste Eintrag schaltet ihn ein, solange man nie entschieden hat), bekommt auch die normale Verbindung `/mcp` die Lernstand-Tools. Aus: nur `/lernstand` und `/lernstand/mcp`.
 - Gleichzeitiges Bearbeiten (Webseite und KI) wird erkannt; nichts wird still überschrieben.
 
 | Tool | Zweck |
