@@ -36,7 +36,7 @@ from datetime import datetime
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 HERE = Path(__file__).resolve().parent
 VORLAGE = HERE / "vorlage"
@@ -424,8 +424,11 @@ _CACHE = {}
 
 def meta_lesen(slug):
     m = read_json(BLAETTER / f"{slug}.json", {})
-    return {"owner": m.get("owner") or "system", "sichtbarkeit": m.get("sichtbarkeit", "privat"),
+    meta = {"owner": m.get("owner") or "system", "sichtbarkeit": m.get("sichtbarkeit", "privat"),
             "geteilt": list(m.get("geteilt", [])), "erstellt": m.get("erstellt", "")}
+    if isinstance(m.get("quelle"), dict):
+        meta["quelle"] = {"slug": str(m["quelle"].get("slug", "")), "owner": str(m["quelle"].get("owner", ""))}
+    return meta
 
 
 def meta_schreiben(slug, meta):
@@ -500,8 +503,9 @@ def blatt_import(user, markdown, anhang="", save=False, overwrite=False, sichtba
         info = {"ok": True, "slug": slug, "title": b["title"], "pages": len(b["pages"]), "tasks": b["tasks"],
                 "exists": exists, "anhang": b["anhang_name"], "url": f"{base_url()}/{slug}"}
         if exists and meta["owner"] != user:
-            return {**info, "ok": False, "fremd": True,
-                    "error": f"Der slug „{slug}“ ist schon vergeben. Bitte einen anderen wählen."}
+            frei = freier_slug(slug)
+            return {**info, "ok": False, "fremd": True, "vorschlag": frei,
+                    "error": f"Der slug „{slug}“ ist schon vergeben. Bitte einen anderen wählen, z. B. „{frei}“."}
         if not save:
             return info
         if exists and not overwrite:
@@ -549,7 +553,168 @@ def blatt_loeschen(user, slug):
         for f in list(NUTZER_DIR.glob(f"*/antworten/{slug}.json")) + list(NUTZER_DIR.glob(f"*/antworten/{slug}_antworten.md")):
             f.unlink(missing_ok=True)
         _CACHE.pop(slug, None)
+        for f in NUTZER_DIR.glob("*/einstellungen.json"):
+            cfg = read_json(f, {})
+            if slug in cfg.get("ausgeblendet", []):
+                cfg["ausgeblendet"] = [x for x in cfg["ausgeblendet"] if x != slug]
+                atomic_write(f, json.dumps(cfg, ensure_ascii=False, indent=1))
     return {"ok": True, "slug": slug, "geloescht": True}
+
+
+def frontmatter_setzen(text, **felder):
+    """Setzt Felder im Kopf (---) eines Blatts; legt den Kopf an, wenn er fehlt."""
+    text = text.replace("\r\n", "\n")
+    head, rest = [], text
+    if text.startswith("---"):
+        end = re.search(r"(?m)^---\s*$", text[3:])
+        head, rest = text[3:3 + end.start()].strip("\n").split("\n"), text[3 + end.end():]
+    for k, v in felder.items():
+        for i, line in enumerate(head):
+            if ":" in line and line.split(":", 1)[0].strip().lower() == k:
+                head[i] = f"{k}: {v}"
+                break
+        else:
+            head.append(f"{k}: {v}")
+    return "---\n" + "\n".join(l for l in head if l.strip()) + "\n---\n\n" + rest.lstrip("\n")
+
+
+def freier_slug(basis):
+    basis = re.sub(r"-+", "-", basis)[:38].strip("-") or "kopie"
+    for n in range(1, 100):
+        kandidat = basis if n == 1 else f"{basis[:38 - len(str(n))]}-{n}"
+        if kandidat not in RESERVED and not (BLAETTER / f"{kandidat}.md").exists():
+            return kandidat
+    return f"kopie-{secrets.token_hex(3)}"
+
+
+def blatt_kopieren(user, slug, neuer_slug=None, titel=None):
+    """Legt eine eigene, private Kopie eines sichtbaren Blatts an (mit Anhang und den eigenen Antworten)."""
+    e = blatt_laden(slug)
+    if not e or not darf_sehen(user, e["meta"]) or "error" in e:
+        return {"ok": False, "error": f"Kein Blatt mit dem slug „{slug}“."}
+    neuer_slug = str(neuer_slug or "").strip().lower() or freier_slug(f"{slug}-{user}")
+    text = e["file"].read_text(encoding="utf-8")
+    owner = e["meta"]["owner"]
+    felder = {"slug": neuer_slug}
+    if titel:
+        felder["title"] = str(titel).strip()[:200]
+    anhang_text = ""
+    name = frontmatter(text)[0].get("anhang", "").lower()
+    if name and SLUG_RE.match(name) and anhang_pfad(owner, name).exists():
+        anhang_text = anhang_pfad(owner, name).read_text(encoding="utf-8")
+        mein = anhang_pfad(user, name)
+        if owner != user and mein.exists() and mein.read_text(encoding="utf-8") != anhang_text:
+            felder["anhang"] = neuer_slug  # eigener Anhang gleichen Namens bleibt unangetastet
+    r = blatt_import(user, frontmatter_setzen(text, **felder), anhang_text, save=True)
+    if not r.get("ok"):
+        return r
+    with LOCK:
+        meta = meta_lesen(neuer_slug)
+        meta["quelle"] = {"slug": slug, "owner": owner}
+        meta_schreiben(neuer_slug, meta)
+        alt = load_answers(user, slug).get("answers", {})
+        ziel = Bereich(user).antworten / f"{neuer_slug}.json"
+        if alt and not ziel.exists():
+            atomic_write(ziel, json.dumps({"answers": alt, "saved": datetime.now().isoformat(timespec="seconds")},
+                                          ensure_ascii=False, indent=1))
+    return {**r, "kopie_von": slug, "antworten_uebernommen": len(alt)}
+
+
+def blatt_umbenennen(user, slug, neuer_slug):
+    """Gibt einem eigenen Blatt eine neue Adresse; Antworten aller Benutzer ziehen mit."""
+    e = blatt_laden(slug)
+    if not e or e["meta"]["owner"] != user:
+        return {"ok": False, "error": f"Du hast kein Blatt mit dem slug „{slug}“."}
+    neuer_slug = str(neuer_slug or "").strip().lower()
+    if not SLUG_RE.match(neuer_slug) or neuer_slug in RESERVED:
+        return {"ok": False, "error": f"Ungültiger slug „{neuer_slug}“: nur a–z, 0–9 und -, höchstens 41 Zeichen."}
+    if neuer_slug == slug:
+        return {"ok": True, "slug": slug, "url": f"{base_url()}/{slug}"}
+    with LOCK:
+        if (BLAETTER / f"{neuer_slug}.md").exists():
+            frei = freier_slug(neuer_slug)
+            return {"ok": False, "vorschlag": frei,
+                    "error": f"Der slug „{neuer_slug}“ ist schon vergeben, z. B. „{frei}“ wäre frei."}
+        atomic_write(BLAETTER / f"{neuer_slug}.md", frontmatter_setzen(e["file"].read_text(encoding="utf-8"), slug=neuer_slug))
+        meta_schreiben(neuer_slug, meta_lesen(slug))
+        for f in NUTZER_DIR.glob(f"*/antworten/{slug}.json"):
+            f.replace(f.with_name(f"{neuer_slug}.json"))
+        for f in NUTZER_DIR.glob(f"*/antworten/{slug}_antworten.md"):
+            f.replace(f.with_name(f"{neuer_slug}_antworten.md"))
+        for f in NUTZER_DIR.glob("*/einstellungen.json"):
+            cfg = read_json(f, {})
+            if slug in cfg.get("ausgeblendet", []):
+                cfg["ausgeblendet"] = sorted({neuer_slug if x == slug else x for x in cfg["ausgeblendet"]})
+                atomic_write(f, json.dumps(cfg, ensure_ascii=False, indent=1))
+        (BLAETTER / f"{slug}.md").unlink(missing_ok=True)
+        (BLAETTER / f"{slug}.json").unlink(missing_ok=True)
+        _CACHE.pop(slug, None)
+    return {"ok": True, "slug": neuer_slug, "alt": slug, "url": f"{base_url()}/{neuer_slug}"}
+
+
+def slug_pruefen(user, slug):
+    slug = str(slug or "").strip().lower()
+    if not SLUG_RE.match(slug) or slug in RESERVED:
+        return {"slug": slug, "gueltig": False, "frei": False,
+                "vorschlag": freier_slug(re.sub(r"[^a-z0-9]+", "-", slug).strip("-") or "blatt"),
+                "hinweis": "Nur a–z, 0–9 und -, höchstens 41 Zeichen; nicht reserviert."}
+    e = blatt_laden(slug)
+    if not e:
+        return {"slug": slug, "gueltig": True, "frei": True, "url": f"{base_url()}/{slug}"}
+    eigenes = e["meta"]["owner"] == user
+    return {"slug": slug, "gueltig": True, "frei": False, "eigenes": eigenes,
+            **({"hinweis": "Dein eigenes Blatt: mit ueberschreiben=true ersetzen."} if eigenes
+               else {"vorschlag": freier_slug(slug)})}
+
+
+def blatt_ausblenden(user, slug, einblenden=False):
+    """Blendet ein fremdes (geteiltes oder globales) Blatt in der eigenen Übersicht aus oder wieder ein."""
+    e = blatt_laden(slug)
+    if not einblenden and (not e or not darf_sehen(user, e["meta"])):
+        return {"ok": False, "error": f"Kein Blatt mit dem slug „{slug}“."}
+    if e and e["meta"]["owner"] == user:
+        return {"ok": False, "error": "Eigene Blätter kann man nicht ausblenden, nur löschen."}
+    b = Bereich(user)
+    with LOCK:
+        cfg = b.einstellungen()
+        weg = set(cfg.get("ausgeblendet", []))
+        (weg.discard if einblenden else weg.add)(slug)
+        cfg["ausgeblendet"] = sorted(weg)
+        b.speichere_einstellungen(cfg)
+    return {"ok": True, "slug": slug, "ausgeblendet": not einblenden}
+
+
+def antworten_zuruecksetzen(user, slug):
+    """Löscht die eigenen Antworten zu einem Blatt. Die Generation verhindert, dass alte Browser-Stände sie zurückholen."""
+    e = blatt_laden(slug)
+    if not e or not darf_sehen(user, e["meta"]) or "error" in e:
+        return {"ok": False, "error": f"Kein Blatt mit dem slug „{slug}“."}
+    with LOCK:
+        gen = int(load_answers(user, slug).get("gen", 0)) + 1
+        atomic_write(Bereich(user).antworten / f"{slug}.json",
+                     json.dumps({"answers": {}, "gen": gen, "saved": datetime.now().isoformat(timespec="seconds")},
+                                ensure_ascii=False, indent=1))
+        write_markdown(user, e["blatt"], {})
+    return {"ok": True, "slug": slug, "gen": gen}
+
+
+def antworten_mergen(user, blatt, slug, neu, gen):
+    """Führt Antworten pro Aufgabe zusammen (neuester Zeitstempel gewinnt). Liefert die aktuelle Generation
+    oder None, wenn der Browser einen veralteten Stand (vor dem Zurücksetzen) schickt."""
+    with LOCK:
+        alt = load_answers(user, slug)
+        aktuell = int(alt.get("gen", 0))
+        if gen < aktuell:
+            return None, aktuell
+        merged = dict(alt.get("answers", {}))
+        for k, v in neu.items():
+            if k not in merged or v["t"] >= int(merged[k].get("t", 0)):
+                merged[k] = v
+        atomic_write(Bereich(user).antworten / f"{slug}.json",
+                     json.dumps({"answers": merged, "gen": aktuell, "saved": datetime.now().isoformat(timespec="seconds")},
+                                ensure_ascii=False, indent=1))
+        write_markdown(user, blatt, merged)
+    return merged, aktuell
 
 
 # ---------------------------------------------------------------- Antworten
@@ -625,7 +790,8 @@ def antworten_bericht(user, slug, von=None, nur_beantwortete=False):
 
 def uebersicht(user):
     """Alle Blätter, die der Benutzer sehen darf, gruppiert."""
-    eigene, geteilt, global_, fehler = [], [], [], []
+    eigene, geteilt, global_, fehler, versteckt = [], [], [], [], []
+    weg = set(Bereich(user).einstellungen().get("ausgeblendet", []))
     for slug in alle_slugs():
         e = blatt_laden(slug)
         meta = e["meta"]
@@ -641,6 +807,8 @@ def uebersicht(user):
                 "owner": meta["owner"], "sichtbarkeit": meta["sichtbarkeit"], "tasks": b["tasks"],
                 "done": count_done(b, saved.get("answers", {})), "saved": saved.get("saved", ""),
                 "url": f"{base_url()}/{slug}", "mtime": e["file"].stat().st_mtime}
+        if meta.get("quelle"):
+            item["quelle"] = meta["quelle"]
         if meta["owner"] == user:
             item["geteilt"] = meta["geteilt"]
             item["empfaenger"] = []
@@ -649,15 +817,17 @@ def uebersicht(user):
                 item["empfaenger"].append({"user": u, "done": count_done(b, s.get("answers", {})),
                                            "saved": s.get("saved", "")})
             eigene.append(item)
+        elif slug in weg:
+            versteckt.append(item)
         elif user in meta["geteilt"]:
             geteilt.append(item)
         else:
             global_.append(item)
-    for lst in (eigene, geteilt, global_):
+    for lst in (eigene, geteilt, global_, versteckt):
         lst.sort(key=lambda x: -x["mtime"])
         for x in lst:
             x.pop("mtime")
-    return {"eigene": eigene, "geteilt": geteilt, "global": global_, "fehler": fehler}
+    return {"eigene": eigene, "geteilt": geteilt, "global": global_, "ausgeblendet": versteckt, "fehler": fehler}
 
 
 # ---------------------------------------------------------------- Benutzer, Sitzungen, Schutz
@@ -772,7 +942,7 @@ def cookie_header(value, max_age):
 # ---------------------------------------------------------------- Seiten
 
 def json_script(obj):
-    return json.dumps(obj, ensure_ascii=False).replace("</", "<\\/")
+    return json.dumps(obj, ensure_ascii=False).replace("<", "\\u003c")
 
 
 def vorlage(name):
@@ -824,7 +994,7 @@ MCP_TOOLS = [
      "inputSchema": {"type": "object", "properties": {}}},
     {"name": "blaetter_auflisten",
      "description": "Listet alle Blätter, die der Benutzer sehen darf: eigene (mit Freigabe und Fortschritt der "
-                    "Empfänger), mit ihm geteilte und globale, jeweils mit Adresse und eigenem Fortschritt.",
+                    "Empfänger), mit ihm geteilte, globale und ausgeblendete, jeweils mit Adresse und eigenem Fortschritt.",
      "inputSchema": {"type": "object", "properties": {}}},
     {"name": "blatt_lesen",
      "description": "Liefert den Markdown-Quelltext eines sichtbaren Blatts.",
@@ -834,7 +1004,10 @@ MCP_TOOLS = [
                     "Ist der slug schon von jemand anderem belegt, kommt ein Fehler und ein anderer slug muss gewählt "
                     "werden. Neue Blätter sind privat, außer sichtbarkeit/teilen_mit sagen etwas anderes.",
      "inputSchema": {"type": "object", "properties": {
-         "markdown": {"type": "string", "description": "Die komplette Datei inklusive Kopf (---, slug, title, …)."},
+         "markdown": {"type": "string", "description": "Die komplette Datei im Format aus format_anleitung."},
+         "slug": {"type": "string", "description": "Optional: Adresse (a–z, 0–9, -); ersetzt den slug im Kopf."},
+         "titel": {"type": "string", "description": "Optional: Titel; ersetzt title im Kopf."},
+         "untertitel": {"type": "string", "description": "Optional: Untertitel; ersetzt subtitle im Kopf."},
          "anhang": {"type": "string", "description": "Optional: Inhalt der Anhang-Datei, wenn der Kopf „anhang: name“ enthält."},
          "ueberschreiben": {"type": "boolean", "description": "true ersetzt ein eigenes Blatt mit gleichem slug. "
                                                                "Antworten bleiben erhalten."},
@@ -843,6 +1016,15 @@ MCP_TOOLS = [
                           "description": "global = für alle angemeldeten Benutzer sichtbar."},
          "teilen_mit": NAMEN_PROP},
          "required": ["markdown"]}},
+    {"name": "slug_pruefen",
+     "description": "Prüft, ob ein slug gültig und noch frei ist; schlägt sonst einen freien vor.",
+     "inputSchema": {"type": "object", "properties": {"slug": SLUG_PROP}, "required": ["slug"]}},
+    {"name": "blatt_umbenennen",
+     "description": "Gibt einem eigenen Blatt eine neue Adresse (slug). Antworten aller Benutzer und Freigaben ziehen mit; "
+                    "die alte Adresse ist danach frei.",
+     "inputSchema": {"type": "object", "properties": {
+         "slug": SLUG_PROP, "neuer_slug": {"type": "string", "description": "Die neue Adresse."}},
+         "required": ["slug", "neuer_slug"]}},
     {"name": "blatt_freigeben",
      "description": "Ändert die Freigabe eines eigenen Blatts: an Benutzer schicken, Freigabe entziehen oder "
                     "global/privat stellen.",
@@ -854,6 +1036,25 @@ MCP_TOOLS = [
          "required": ["slug"]}},
     {"name": "blatt_loeschen",
      "description": "Löscht ein eigenes Blatt samt allen Antworten dazu. Der slug wird wieder frei.",
+     "inputSchema": {"type": "object", "properties": {"slug": SLUG_PROP}, "required": ["slug"]}},
+    {"name": "blatt_kopieren",
+     "description": "Legt eine eigene, private Kopie eines sichtbaren Blatts an (z. B. eines geteilten oder globalen), "
+                    "die man dann ändern, weiterschicken oder global stellen kann. Anhang und die eigenen Antworten "
+                    "werden mitkopiert.",
+     "inputSchema": {"type": "object", "properties": {
+         "slug": SLUG_PROP,
+         "neuer_slug": {"type": "string", "description": "Optional: Adresse der Kopie (Standard: <slug>-<benutzer>)."},
+         "titel": {"type": "string", "description": "Optional: neuer Titel."}},
+         "required": ["slug"]}},
+    {"name": "blatt_ausblenden",
+     "description": "Blendet ein geteiltes oder globales Blatt in der eigenen Übersicht aus (oder mit einblenden=true "
+                    "wieder ein). Das Blatt selbst bleibt bestehen.",
+     "inputSchema": {"type": "object", "properties": {
+         "slug": SLUG_PROP,
+         "einblenden": {"type": "boolean", "description": "true blendet es wieder ein."}},
+         "required": ["slug"]}},
+    {"name": "antworten_zuruecksetzen",
+     "description": "Löscht die eigenen Antworten zu einem Blatt, um es neu zu lösen. Nur auf ausdrücklichen Wunsch.",
      "inputSchema": {"type": "object", "properties": {"slug": SLUG_PROP}, "required": ["slug"]}},
     {"name": "antworten_lesen",
      "description": "Liefert alle Aufgaben eines Blatts mit Antworten als Markdown, zum Korrigieren. Ohne „benutzer“ "
@@ -881,6 +1082,20 @@ def mcp_format(user):
             "eindeutigen slug wählen (a–z, 0–9, -). Ist er vergeben, einen anderen nehmen.\n")
 
 
+def mcp_anleitung(user):
+    return (f"Lernseiten ({base_url()}): Aufgabenblätter als Webseiten. Angemeldet als „{user}“. Du kannst alles "
+            f"selbst erledigen, der Benutzer muss nichts auf der Webseite tun.\n"
+            f"Neues Blatt: 1) format_anleitung lesen (Format und Regeln des Benutzers). 2) Blatt nach Wunsch des "
+            f"Benutzers schreiben; einen sprechenden slug wählen und mit slug_pruefen prüfen (slugs sind für alle "
+            f"Benutzer eindeutig). 3) blatt_speichern mit markdown und slug; veröffentlichen gleich dabei: "
+            f"sichtbarkeit=\"global\" für alle Benutzer, teilen_mit=[namen] für bestimmte Benutzer, sonst privat. "
+            f"4) Dem Benutzer die Adresse aus der Antwort ({base_url()}/<slug>) nennen.\n"
+            f"Ändern: blatt_lesen, anpassen, blatt_speichern mit ueberschreiben=true (Antworten bleiben, solange die "
+            f"Aufgaben-Nummern gleich bleiben). Adresse ändern: blatt_umbenennen. Freigabe ändern oder entziehen: "
+            f"blatt_freigeben. Blätter anderer als eigene Kopie: blatt_kopieren. Überblick: blaetter_auflisten. "
+            f"Korrigieren: antworten_lesen (eigene oder die der Empfänger). Löschen nur auf ausdrücklichen Wunsch.")
+
+
 def j(obj):
     return json.dumps(obj, ensure_ascii=False, indent=1)
 
@@ -897,8 +1112,21 @@ def mcp_call(user, name, args):
         if not e or not darf_sehen(user, e["meta"]):
             return f"Kein Blatt mit dem slug „{slug}“.", True
         return e["file"].read_text(encoding="utf-8"), False
+    if name == "slug_pruefen":
+        return j(slug_pruefen(user, slug)), False
+    if name == "blatt_umbenennen":
+        r = blatt_umbenennen(user, slug, args.get("neuer_slug"))
+        return j(r), not r["ok"]
     if name == "blatt_speichern":
-        r = blatt_import(user, args.get("markdown", ""), args.get("anhang", ""),
+        md = args.get("markdown", "")
+        felder = {k: str(args[a]).strip() for a, k in (("slug", "slug"), ("titel", "title"), ("untertitel", "subtitle"))
+                  if str(args.get(a) or "").strip()}
+        if felder:
+            try:
+                md = frontmatter_setzen(clean_paste(str(md)), **felder)
+            except AttributeError:
+                return "Der Kopf (zwischen den beiden ---) wird nicht geschlossen.", True
+        r = blatt_import(user, md, args.get("anhang", ""),
                          save=not args.get("nur_pruefen"), overwrite=bool(args.get("ueberschreiben")),
                          sichtbarkeit=args.get("sichtbarkeit"), teilen_mit=args.get("teilen_mit"))
         return j(r), not r["ok"]
@@ -908,6 +1136,15 @@ def mcp_call(user, name, args):
         return j(r), not r["ok"]
     if name == "blatt_loeschen":
         r = blatt_loeschen(user, slug)
+        return j(r), not r["ok"]
+    if name == "blatt_kopieren":
+        r = blatt_kopieren(user, slug, args.get("neuer_slug"), args.get("titel"))
+        return j(r), not r["ok"]
+    if name == "blatt_ausblenden":
+        r = blatt_ausblenden(user, slug, bool(args.get("einblenden")))
+        return j(r), not r["ok"]
+    if name == "antworten_zuruecksetzen":
+        r = antworten_zuruecksetzen(user, slug)
         return j(r), not r["ok"]
     if name == "antworten_lesen":
         try:
@@ -936,9 +1173,7 @@ def mcp_handle(user, msg):
         return ok({"protocolVersion": want if want in MCP_VERSIONEN else MCP_VERSIONEN[0],
                    "capabilities": {"tools": {"listChanged": False}},
                    "serverInfo": {"name": "lernseiten", "version": "1.0"},
-                   "instructions": f"Lernseiten ({base_url()}), angemeldet als {user}. Neue Blätter: erst "
-                                   f"format_anleitung lesen, dann blatt_speichern. Teilen: blatt_freigeben. "
-                                   f"Ergebnisse: antworten_lesen."})
+                   "instructions": mcp_anleitung(user)})
     if method == "ping":
         return ok({})
     if method == "tools/list":
@@ -1048,8 +1283,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.page(page_blatt(user, e))
         self.page(f"<p>Kein Blatt „{esc(slug)}“.</p><p><a href=\"/\">Zur Übersicht</a></p>", 404)
 
-    def read_body(self):
-        if not self.origin_ok():
+    def read_body(self, origin_pruefen=True):
+        if origin_pruefen and not self.origin_ok():
             raise PermissionError
         if "application/json" not in self.headers.get("Content-Type", ""):
             raise ValueError("content-type")
@@ -1065,7 +1300,7 @@ class Handler(BaseHTTPRequestHandler):
         self.setze_basis()
         path = self.path.split("?", 1)[0]
         try:
-            payload = self.read_body()
+            payload = self.read_body(origin_pruefen=path != "/mcp")
         except PermissionError:
             return self.send_json(403, {"error": "origin"})
         except Exception:
@@ -1093,6 +1328,15 @@ class Handler(BaseHTTPRequestHandler):
                                                        payload.get("teilen_mit"), payload.get("nicht_mehr_teilen_mit")))
         if path == "/api/blatt/loeschen":
             return self.send_json(200, blatt_loeschen(user, str(payload.get("slug", ""))))
+        if path == "/api/blatt/kopieren":
+            return self.send_json(200, blatt_kopieren(user, str(payload.get("slug", "")).lower(),
+                                                      payload.get("neuer_slug"), payload.get("titel")))
+        if path == "/api/blatt/ausblenden":
+            return self.send_json(200, blatt_ausblenden(user, str(payload.get("slug", "")).lower(),
+                                                        bool(payload.get("einblenden"))))
+        m = re.match(r"^/api/([a-z0-9-]+)/zuruecksetzen$", path)
+        if m:
+            return self.send_json(200, antworten_zuruecksetzen(user, m.group(1)))
         if path == "/api/einstellungen":
             b = Bereich(user)
             e = b.einstellungen()
@@ -1120,13 +1364,13 @@ class Handler(BaseHTTPRequestHandler):
             for k, v in answers.items():
                 assert isinstance(k, str) and isinstance(v, dict)
                 clean[k[:80]] = {"text": str(v.get("text", ""))[:100000], "t": int(v.get("t", 0))}
+            gen = int(payload.get("gen", 0))
         except Exception:
             return self.send_json(400, {"error": "bad request"})
-        atomic_write(Bereich(user).antworten / f"{slug}.json",
-                     json.dumps({"answers": clean, "saved": datetime.now().isoformat(timespec="seconds")},
-                                ensure_ascii=False, indent=1))
-        write_markdown(user, e["blatt"], clean)
-        self.send_json(200, {"ok": True})
+        merged, aktuell = antworten_mergen(user, e["blatt"], slug, clean, gen)
+        if merged is None:
+            return self.send_json(409, {"ok": False, "zurueckgesetzt": True, "gen": aktuell})
+        self.send_json(200, {"ok": True, "gen": aktuell})
 
     def login(self, payload, neu):
         user = str(payload.get("user", "")).strip().lower()
@@ -1159,6 +1403,8 @@ class Handler(BaseHTTPRequestHandler):
                                         "error": {"code": -32001, "message": "Zu viele falsche Tokens. Bitte warten."}})
         auth = self.headers.get("Authorization", "")
         token = auth[7:].strip() if auth.lower().startswith("bearer ") else self.headers.get("X-Token", "").strip()
+        if not token and "?" in self.path:
+            token = (parse_qs(self.path.split("?", 1)[1]).get("token") or [""])[0].strip()
         user = token_nutzer(token) if token else None
         if not user:
             fehlversuch(key)

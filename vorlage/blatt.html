@@ -84,12 +84,12 @@
   .app {
     display: grid;
     grid-template-rows: 62px 1fr;
-    grid-template-columns: 300px 1fr;
+    grid-template-columns: 300px minmax(0, 1fr);
     grid-template-areas: "top top" "nav main";
     height: 100vh;
     transition: grid-template-columns .25s ease;
   }
-  body.nav-collapsed .app { grid-template-columns: 0 1fr; }
+  body.nav-collapsed .app { grid-template-columns: 0 minmax(0, 1fr); }
   .top {
     grid-area: top;
     display: flex;
@@ -101,7 +101,7 @@
   }
   .brand { display: flex; align-items: center; gap: 10px; font-weight: 650; white-space: nowrap; }
   .brand-dot {
-    width: 26px; height: 26px; border-radius: 50%;
+    width: 26px; height: 26px; border-radius: 50%; flex: none;
     background: conic-gradient(var(--c-f), var(--c-k), var(--accent), var(--warm), var(--c-f));
     opacity: .9;
   }
@@ -115,7 +115,11 @@
   .status[data-s="pending"] i { background: var(--faint); animation: pulse 1s infinite; }
   .status[data-s="offline"] i, .status[data-s="local"] i { background: var(--red); }
   @keyframes pulse { 50% { opacity: .3; } }
-  .tools { display: flex; gap: 8px; }
+  .tools { display: flex; gap: 8px; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+  .tools::-webkit-scrollbar { display: none; }
+  .top { min-width: 0; }
+  .brand { min-width: 0; }
+  .brand > div:last-child { overflow: hidden; text-overflow: ellipsis; }
   .btn {
     border: 1px solid var(--border);
     background: var(--surface);
@@ -296,6 +300,30 @@
   .link { background: none; border: none; color: var(--muted); cursor: pointer; text-decoration: underline; text-underline-offset: 3px; padding: 0; font-size: 13px; }
   .link:hover { color: var(--text); }
 
+  /* ---------- Eingabe bleibt beim Lesen sichtbar ---------- */
+  @media (min-width: 1180px) {
+    .card.task { display: grid; grid-template-columns: minmax(0, 1fr) minmax(360px, 42%); gap: 0 36px; align-items: start; }
+    .card.task .answer {
+      position: sticky; top: 12px; margin-top: 0;
+      height: calc(100vh - 240px); min-height: 320px;
+      display: flex; flex-direction: column;
+    }
+    .card.task .answer textarea { flex: 1; min-height: 0; resize: none; }
+  }
+  @media (max-width: 1179.98px) {
+    .card.task .answer {
+      position: sticky; bottom: -32px; z-index: 2;   /* -32px = unterer Rand von .scroll */
+      background: var(--surface);
+      padding: 12px 0 16px;
+      border-top: 1px solid var(--border);
+    }
+    .card.task .answer textarea { min-height: 150px; max-height: 38vh; }
+    .bar { display: none; }
+  }
+  @media (max-width: 900px) { .card.task .answer { bottom: -24px; } }
+  @media (max-width: 600px) { .progress { display: none; } .top { gap: 10px; padding: 0 12px; } }
+  .top .btn { white-space: nowrap; }
+
   .pager {
     flex: none;
     display: flex; align-items: center; justify-content: space-between; gap: 12px;
@@ -328,7 +356,7 @@
 
   /* ---------- Schmal ---------- */
   @media (max-width: 900px) {
-    .app, body.nav-collapsed .app { grid-template-columns: 1fr; grid-template-areas: "top" "main"; }
+    .app, body.nav-collapsed .app { grid-template-columns: minmax(0, 1fr); grid-template-areas: "top" "main"; }
     body.nav-collapsed .nav { visibility: visible; }
     .nav {
       position: fixed; top: 62px; left: 0; bottom: 0; width: min(320px, 88vw);
@@ -357,6 +385,7 @@
       <a class="btn" id="switchlink" href="/"></a>
       <button class="btn" id="schemabtn" title="Anhang anzeigen">Anhang</button>
       <button class="btn" id="exportbtn" title="Antworten als Datei herunterladen">Export</button>
+      <button class="btn" id="resetbtn" title="Alle eigenen Antworten zu diesem Blatt löschen">Neu beginnen</button>
       <button class="btn" id="themebtn" title="Hell/Dunkel umschalten"></button>
     </div>
   </header>
@@ -402,8 +431,8 @@
   var state = (function () {
     try {
       var s = JSON.parse(localStorage.getItem(LS_KEY) || '{}');
-      return { answers: s.answers || {}, page: s.page || 0, seen: s.seen || {} };
-    } catch (e) { return { answers: {}, page: 0, seen: {} }; }
+      return { answers: s.answers || {}, page: s.page || 0, seen: s.seen || {}, gen: s.gen || 0 };
+    } catch (e) { return { answers: {}, page: 0, seen: {}, gen: 0 }; }
   })();
   function saveLocal() {
     try { localStorage.setItem(LS_KEY, JSON.stringify(state)); } catch (e) { /* voll */ }
@@ -425,7 +454,16 @@
     else if (s === 'offline') txt.textContent = 'Server nicht erreichbar – nur im Browser gespeichert';
     else if (s === 'local') txt.textContent = 'Ohne Server geöffnet – nur im Browser gespeichert';
   }
-  function body() { return JSON.stringify({ answers: state.answers }); }
+  function body() { return JSON.stringify({ answers: state.answers, gen: state.gen || 0 }); }
+  function wipe(gen) {
+    // Antworten wurden (hier oder auf einem anderen Gerät) zurückgesetzt
+    state.answers = {};
+    state.gen = gen;
+    dirty = false;
+    saveLocal();
+    go(current);
+    setStatus('saved');
+  }
   function markDirty() {
     if (!SERVER) { setStatus('local'); return; }
     dirty = true;
@@ -440,6 +478,7 @@
     inflight = true;
     fetch(API, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: body() })
       .then(function (r) {
+        if (r.status === 409) return r.json().then(function (d) { wipe(d.gen); });
         if (!r.ok) throw new Error(r.status);
         lastSaved = new Date().toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
         if (!dirty) setStatus('saved');
@@ -466,6 +505,7 @@
       .then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); })
       .then(function (d) {
         var srv = d.answers || {}, localNewer = false;
+        if ((d.gen || 0) > (state.gen || 0)) { state.answers = {}; state.gen = d.gen; }
         Object.keys(srv).forEach(function (id) {
           var l = state.answers[id], a = srv[id];
           if (!l || (a.t || 0) > (l.t || 0)) state.answers[id] = a;
@@ -530,10 +570,13 @@
 
   // ---------- Seite ----------
   var current = 0;
+  var SPLIT = matchMedia('(min-width: 1180px)');
   function autosize(ta) {
+    if (SPLIT.matches) { ta.style.height = ''; return; }
     ta.style.height = 'auto';
-    ta.style.height = Math.max(240, ta.scrollHeight + 4) + 'px';
+    ta.style.height = Math.max(150, ta.scrollHeight + 4) + 'px';
   }
+  SPLIT.addEventListener('change', function () { var ta = $('#ta'); if (ta) autosize(ta); });
   function onInput(ta) {
     var p = PAGES[current];
     state.answers[p.id] = { text: ta.value, t: Date.now() };
@@ -574,6 +617,7 @@
           return '<div><div class="schema-name">' + esc(s.name) + '</div>' + s.html + '</div>';
         }).join('') + '</div></details>');
     }
+    $('#page').className = p.learn ? 'card' : 'card task';
     if (p.learn) {
       var n = PAGES.filter(function (q) { return q.main === p.main && !q.learn; }).length;
       $('#page').innerHTML =
@@ -587,10 +631,12 @@
       return;
     }
     $('#page').innerHTML =
+      '<div class="task-col">' +
       '<div class="crumb">' + esc(p.partTitle) + '<span>·</span>' + p.main + ' ' + esc(p.mainTitle) + '</div>' +
       '<h1 class="title">' + esc(p.label) + '</h1>' +
       (ctx.length ? '<section class="given">' + ctx.join('') + '</section>' : '') +
       '<section class="question">' + p.question + '</section>' +
+      '</div>' +
       '<section class="answer">' +
         '<div class="answer-head"><span class="answer-label">Deine Lösung</span><span class="chip">' + esc(p.langLabel) + '</span></div>' +
         '<textarea id="ta" spellcheck="false" autocomplete="off" autocapitalize="off" aria-label="Deine Lösung"></textarea>' +
@@ -658,6 +704,14 @@
     a.download = (CFG.file || CFG.key.split('.')[0]) + '-antworten.json';
     a.click();
     setTimeout(function () { URL.revokeObjectURL(a.href); }, 1000);
+  });
+  $('#resetbtn').addEventListener('click', function () {
+    if (!confirm('Alle deine Antworten zu diesem Blatt löschen und neu beginnen? (Vorher ggf. „Export“.)')) return;
+    if (!SERVER) { wipe(state.gen || 0); return; }
+    fetch(API.replace(/answers$/, 'zuruecksetzen'), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })
+      .then(function (r) { return r.json(); })
+      .then(function (d) { if (d.ok) wipe(d.gen); else alert(d.error || 'Zurücksetzen ging nicht.'); })
+      .catch(function () { alert('Server nicht erreichbar.'); });
   });
   $('#drawerbody').innerHTML = DATA.schema.map(function (s) {
     return '<div class="schema-name">' + esc(s.name) + '</div>' + s.html;

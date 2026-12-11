@@ -45,18 +45,26 @@ Die Daten liegen im Volume `lernseiten-daten` und bleiben bei neuen Deployments 
 - **Neues Blatt**: Titel und Adresse eintragen, „Anleitung kopieren“, einer KI geben, ihre Antwort einfügen, „Speichern“. Das Blatt ist sofort unter `/<slug>` da.
 - **Adressen (slugs) sind global eindeutig.** Wer einen slug zuerst belegt, dem gehört er.
 - **Freigabe**: privat, an bestimmte Benutzer geschickt oder global für alle Angemeldeten. Wer ein Blatt direkt an jemanden schickt, sieht dessen Antworten; bei globalen Blättern nicht.
-- **Antworten** speichert jede Person für sich, pro Aufgabe mit Zeitstempel, im Browser und auf dem Server.
+- **Antworten** speichert jede Person für sich, pro Aufgabe mit Zeitstempel, im Browser und auf dem Server. Mehrere Geräte werden zusammengeführt (neuester Stand pro Aufgabe gewinnt).
+- **Übernehmen**: Ein geteiltes oder globales Blatt als eigene Kopie anlegen, die man ändern und weiterschicken kann. **Ausblenden** nimmt fremde Blätter aus der Übersicht. **Neu beginnen** (auf dem Blatt) löscht die eigenen Antworten, auch auf anderen Geräten.
+- **Eingabefeld immer sichtbar**: Auf breiten Bildschirmen steht es rechts neben der Aufgabe, sonst bleibt es unten am Rand, während man die Aufgabe liest.
 
 ## MCP
 
-Endpunkt: `<PUBLIC_URL>/mcp` (Streamable HTTP). Token: `<passwort>_<username>` als Bearer-Token.
+Einmal hinzufügen, dann erledigt die KI alles selbst: Blatt schreiben, slug wählen, speichern, für dich, bestimmte Benutzer oder alle veröffentlichen, ändern, umbenennen, korrigieren. Beispiel: „Mach mir eine Probeklausur zu Normalverteilungen unter statistik-probe und schick sie an anna und ben.“
+
+Token: `<passwort>_<username>`. Die Seite `/einstellungen` füllt alle Befehle mit deinem Token aus.
+
+**Claude Code**
 
 ```sh
-claude mcp add --transport http lernseiten https://lern.example.com/mcp \
+claude mcp add --transport http --scope user lernseiten https://lern.example.com/mcp \
   --header "Authorization: Bearer meinpasswort_anna"
 ```
 
-Für Clients mit stdio (z. B. Claude Desktop) gibt es die Brücke `mcp_stdio.py`:
+**Claude.ai und Claude Desktop**: Einstellungen → Connectors → Eigenen Connector hinzufügen, als URL `https://lern.example.com/mcp?token=meinpasswort_anna` (Token URL-kodiert). Der Link enthält das Passwort.
+
+**Andere stdio-Clients**: Brücke `mcp_stdio.py`:
 
 ```json
 { "mcpServers": { "lernseiten": {
@@ -67,14 +75,17 @@ Für Clients mit stdio (z. B. Claude Desktop) gibt es die Brücke `mcp_stdio.py`
 | Tool | Zweck |
 |---|---|
 | `format_anleitung` | Format und die Aufgaben-Regeln des Benutzers |
-| `blaetter_auflisten` | eigene, geteilte und globale Blätter mit Fortschritt (bei eigenen auch den der Empfänger) |
-| `blatt_speichern` | anlegen oder ersetzen, gleich privat, global oder an Benutzer |
+| `blaetter_auflisten` | eigene, geteilte, globale und ausgeblendete Blätter mit Fortschritt (bei eigenen auch den der Empfänger) |
+| `slug_pruefen` | ist ein slug gültig und frei? sonst Vorschlag |
+| `blatt_speichern` | anlegen oder ersetzen; slug, Titel, Sichtbarkeit und Empfänger direkt als Parameter |
+| `blatt_umbenennen` | neue Adresse; Antworten und Freigaben ziehen mit |
 | `blatt_freigeben` | an Benutzer schicken, Freigabe entziehen, global/privat stellen |
+| `blatt_kopieren` | sichtbares Blatt als eigene Kopie übernehmen (mit Anhang und eigenen Antworten) |
+| `blatt_ausblenden` | geteiltes/globales Blatt aus der eigenen Übersicht nehmen oder zurückholen |
 | `blatt_lesen` | Markdown eines sichtbaren Blatts |
 | `blatt_loeschen` | eigenes Blatt samt Antworten löschen |
 | `antworten_lesen` | Aufgaben mit Antworten zum Korrigieren (eigene oder die der Empfänger) |
-
-Die Einstellungsseite füllt die Befehle mit dem eigenen Token aus.
+| `antworten_zuruecksetzen` | eigene Antworten löschen, um neu zu beginnen |
 
 ## Format
 

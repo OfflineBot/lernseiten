@@ -26,6 +26,11 @@ __CSS__
 .section-title:first-of-type { margin-top: 8px; }
 .empty { color: var(--muted); font-size: 14.5px; }
 .user { color: var(--muted); font-size: 14px; align-self: center; margin-right: 4px; }
+.tile .row { flex-wrap: wrap; }
+details.hidden-list summary { cursor: pointer; list-style: none; }
+details.hidden-list summary::-webkit-details-marker { display: none; }
+details.hidden-list summary::before { content: "▸ "; }
+details.hidden-list[open] summary::before { content: "▾ "; }
 </style>
 </head>
 <body>
@@ -66,6 +71,7 @@ __CSS__
       '<h2>' + esc(b.title) + ' ' + badge + '</h2>' +
       '<p class="slug mono">/' + esc(b.slug) + '</p>' +
       (kind !== 'eigene' ? '<p class="who">von ' + esc(b.owner) + (kind === 'geteilt' ? ' · ' + esc(b.owner) + ' sieht deine Antworten' : '') + '</p>' : '') +
+      (kind === 'eigene' && b.quelle ? '<p class="who">Kopie von /' + esc(b.quelle.slug) + (b.quelle.owner !== D.user ? ' (' + esc(b.quelle.owner) + ')' : '') + '</p>' : '') +
       (b.beschreibung || b.subtitle ? '<p class="desc muted">' + esc(b.beschreibung || b.subtitle) + '</p>' : '') +
       '<div class="bar"><div style="width:' + pct + '%"></div></div>' +
       '<div class="meta"><span>' + b.done + ' / ' + b.tasks + ' Aufgaben</span><span>' + when(b.saved) + '</span></div>' +
@@ -77,6 +83,7 @@ __CSS__
         }).join(' · ') + '</div>';
       }
       h += '<div class="row"><button class="btn" data-act="share">Freigabe</button>' +
+        '<button class="btn" data-act="copy">Kopieren</button>' +
         '<button class="btn" data-act="del">Löschen</button></div>' +
         '<div class="share" hidden>' +
         '<label>Sichtbarkeit</label><select data-f="sicht"><option value="privat">privat (nur du und die unten genannten)</option>' +
@@ -85,6 +92,10 @@ __CSS__
         '<input type="text" data-f="namen" value="' + esc(b.geteilt.join(', ')) + '">' +
         '<div class="actions"><button class="btn primary" data-act="save">Speichern</button><span data-f="msg"></span></div>' +
         '</div>';
+    } else {
+      h += '<div class="row"><button class="btn" data-act="copy" title="Eigene Kopie anlegen, die du ändern und weiterschicken kannst">Übernehmen</button>' +
+        (kind === 'versteckt' ? '<button class="btn" data-act="show">Einblenden</button>'
+          : '<button class="btn" data-act="hide" title="Aus deiner Übersicht entfernen">Ausblenden</button>') + '</div>';
     }
     return h + '</div>';
   }
@@ -97,6 +108,10 @@ __CSS__
     'Noch keine eigenen Blätter. Unter <a href="/einstellungen">+ Neues Blatt</a> anlegen oder per MCP von einer KI erstellen lassen.');
   if (D.geteilt.length) html += section('Mit mir geteilt', D.geteilt, 'geteilt', '');
   html += section('Global', D.global, 'global', 'Keine globalen Blätter.');
+  if (D.ausgeblendet.length) {
+    html += '<details class="hidden-list"><summary class="section-title">Ausgeblendet (' + D.ausgeblendet.length + ')</summary>' +
+      '<div class="grid">' + D.ausgeblendet.map(function (b) { return card(b, 'versteckt'); }).join('') + '</div></details>';
+  }
   if (D.fehler.length) {
     html += '<div class="section-title">Nicht lesbar</div>' + D.fehler.map(function (f) {
       return '<div class="card err" style="margin-bottom:12px"><b class="mono">/' + esc(f.slug) + '</b><div class="small">' + esc(f.error) + '</div></div>';
@@ -112,6 +127,21 @@ __CSS__
     var btn = e.target.closest('button[data-act]'); if (!btn) return;
     var tile = btn.closest('.tile'), slug = tile.dataset.slug, act = btn.dataset.act;
     if (act === 'share') { var s = tile.querySelector('.share'); s.hidden = !s.hidden; return; }
+    if (act === 'copy') {
+      var vorschlag = (slug + '-' + D.user).slice(0, 41).replace(/-+$/, '');
+      var neu = prompt('Adresse (slug) der Kopie. Sie gehört dann dir, ist privat und kann geändert und weitergeschickt werden:', vorschlag);
+      if (neu === null) return;
+      post('/api/blatt/kopieren', { slug: slug, neuer_slug: neu.trim().toLowerCase() }).then(function (r) {
+        if (r.ok) location.reload(); else alert(r.error);
+      });
+      return;
+    }
+    if (act === 'hide' || act === 'show') {
+      post('/api/blatt/ausblenden', { slug: slug, einblenden: act === 'show' }).then(function (r) {
+        if (r.ok) location.reload(); else alert(r.error);
+      });
+      return;
+    }
     if (act === 'del') {
       if (!confirm('Blatt /' + slug + ' mit allen Antworten (auch die der Empfänger) löschen?')) return;
       post('/api/blatt/loeschen', { slug: slug }).then(function (r) { if (r.ok) location.reload(); else alert(r.error); });

@@ -92,20 +92,25 @@ __CSS__
 
   <section class="card step">
     <h2><span class="step-num">3</span>MCP-Zugang (Claude &amp; Co.)</h2>
-    <p class="small muted" style="margin:6px 0 0">Darüber kann eine KI Blätter anlegen, an andere schicken, global stellen und deine Ergebnisse lesen.
+    <p class="small muted" style="margin:6px 0 0">Einmal hinzufügen, dann macht die KI alles selbst: Blätter erstellen, Adresse (slug) wählen,
+      für dich oder andere veröffentlichen, ändern, umbenennen und deine Ergebnisse korrigieren. Sag ihr einfach, was du willst.
       Der Token ist <code>dein-passwort_<span id="uname"></span></code>. Er enthält dein Passwort: nicht weitergeben.</p>
     <label for="mcppw">Passwort eingeben, um die Befehle unten auszufüllen (bleibt im Browser)</label>
     <input type="password" id="mcppw" autocomplete="off">
     <label>Claude Code</label>
     <div class="snip"><pre id="s-cc"></pre><button class="btn" data-copy="s-cc">Kopieren</button></div>
-    <label>Claude Desktop und andere stdio-Clients (Brücke <code>mcp_stdio.py</code> aus dem Repository)</label>
+    <label>Claude.ai und Claude Desktop: Einstellungen → Connectors → Eigenen Connector hinzufügen, diese URL eintragen</label>
+    <div class="snip"><pre id="s-url"></pre><button class="btn" data-copy="s-url">Kopieren</button></div>
+    <label>Andere stdio-Clients (Brücke <code>mcp_stdio.py</code> aus dem Repository)</label>
     <div class="snip"><pre id="s-std"></pre><button class="btn" data-copy="s-std">Kopieren</button></div>
     <label>Direkt per HTTP</label>
     <div class="snip"><pre id="s-http"></pre><button class="btn" data-copy="s-http">Kopieren</button></div>
     <ul class="tools-list">
       <li><code>format_anleitung</code> Format und deine Regeln</li>
       <li><code>blaetter_auflisten</code> eigene, geteilte und globale Blätter mit Fortschritt</li>
-      <li><code>blatt_speichern</code> anlegen oder ersetzen, gleich privat, global oder an Benutzer</li>
+      <li><code>blatt_speichern</code> anlegen oder ersetzen, slug und Titel setzen, gleich privat, global oder an Benutzer</li>
+      <li><code>slug_pruefen</code>, <code>blatt_umbenennen</code> Adresse prüfen oder ändern</li>
+      <li><code>blatt_kopieren</code>, <code>blatt_ausblenden</code>, <code>antworten_zuruecksetzen</code></li>
       <li><code>blatt_freigeben</code> an Benutzer schicken, Freigabe entziehen, global/privat</li>
       <li><code>blatt_lesen</code>, <code>blatt_loeschen</code>, <code>antworten_lesen</code> (eigene oder die deiner Empfänger)</li>
     </ul>
@@ -250,7 +255,8 @@ __CSS__
   function snippets() {
     var pw = $('#mcppw').value || 'DEIN-PASSWORT';
     var token = pw + '_' + D.user;
-    $('#s-cc').textContent = 'claude mcp add --transport http lernseiten ' + D.mcp + ' --header "Authorization: Bearer ' + token + '"';
+    $('#s-cc').textContent = 'claude mcp add --transport http --scope user lernseiten ' + D.mcp + ' --header "Authorization: Bearer ' + token + '"';
+    $('#s-url').textContent = D.mcp + '?token=' + encodeURIComponent(token);
     $('#s-std').textContent = JSON.stringify({ mcpServers: { lernseiten: {
       command: 'python3', args: ['/pfad/zu/lernseiten/mcp_stdio.py'],
       env: { LERNSEITEN_URL: D.mcp, LERNSEITEN_TOKEN: token } } } }, null, 2);
