@@ -91,7 +91,7 @@ if else for while String int double boolean true false null this package
 const let var function def elif in not and or None True False from as with lambda yield
 """.split())
 TOKEN_SQL = re.compile(r"(--[^\n]*)|('[^'\n]*')|(\$\$)|(\b\d+(?:\.\d+)?\b)|(\b[A-Za-z_][A-Za-z_0-9]*\b)")
-TOKEN_CODE = re.compile(r"(//[^\n]*|#[^\n]*)|(\"[^\"\n]*\")|(\$\$)|(\b\d+(?:\.\d+)?\b)|(\b[A-Za-z_][A-Za-z_0-9]*\b)")
+TOKEN_CODE = re.compile(r"(//[^\n]*|#[^\n]*)|(\"[^\"\n]*\"|'[^'\n]*')|(\$\$)|(\b\d+(?:\.\d+)?\b)|(\b[A-Za-z_][A-Za-z_0-9]*\b)")
 MARKER = re.compile(r"^\s*<!--\s*(schema|anhang|ref):\s*(.*?)\s*-->\s*$")
 SOLUTION = re.compile(r"^\*\*Lösung:?\*\*:?\s*$")
 
@@ -119,7 +119,7 @@ def highlight(code, lang):
             out.append(f'<span class="k">{esc(tok)}</span>')
         elif m.group(4):
             out.append(f'<span class="n">{esc(tok)}</span>')
-        elif tok in kws:
+        elif (tok.upper() if lang == "sql" else tok) in kws:
             out.append(f'<span class="k">{esc(tok)}</span>')
         else:
             out.append(esc(tok))
@@ -1379,7 +1379,8 @@ def page_blatt(user, e):
     if meta["owner"] != user:
         sub = (sub + " · " if sub else "") + f"von {meta['owner']}"
     eltern = b["slug"].rsplit("/", 1)[0] if "/" in b["slug"] else ""
-    cfg = {"api": f"/api/{b['slug']}/answers", "key": f"{user}.{b['slug']}.v1", "file": b["slug"].replace("/", "_"),
+    cfg = {"kw": {"sql": sorted(SQL_KW), "code": sorted(CODE_KW)},
+           "api": f"/api/{b['slug']}/answers", "key": f"{user}.{b['slug']}.v1", "file": b["slug"].replace("/", "_"),
            "title": b["title"], "subtitle": sub,
            "link": {"href": f"/{eltern}/", "text": f"/{eltern}"} if eltern else {"href": "/", "text": "Übersicht"},
            "slug": b["slug"], "edit": darf_bearbeiten(user, meta), "owner": meta["owner"] == user}

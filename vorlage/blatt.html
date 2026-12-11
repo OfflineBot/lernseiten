@@ -315,6 +315,24 @@
   }
   .toast.show { opacity: 1; }
 
+  /* ---------- Code-Eingabe mit Hervorhebung: farbiger Text liegt unter dem durchsichtigen Eingabefeld ---------- */
+  .editor { position: relative; border-radius: 14px; }
+  .editor.code { background: var(--surface-2); }
+  .editor.code:focus-within { background: var(--surface); }
+  .editor.code textarea, .editor.code textarea:focus {
+    position: relative; z-index: 1; background: transparent; color: transparent; caret-color: var(--text);
+    white-space: pre; overflow-wrap: normal; overflow-x: auto;
+  }
+  .editor.code textarea::selection { background: rgba(144, 185, 159, .32); color: transparent; }
+  [data-theme="light"] .editor.code textarea::selection { background: rgba(89, 140, 21, .22); }
+  .editor .hl {
+    position: absolute; inset: 0; margin: 0; padding: 14px 16px; border: 1px solid transparent; border-radius: 14px;
+    font-family: var(--mono); font-size: 14px; line-height: 1.6; tab-size: 2; letter-spacing: normal;
+    white-space: pre; overflow: hidden; pointer-events: none; color: var(--text); background: none;
+  }
+  .editor .hl code { font: inherit; background: none; padding: 0; color: inherit; }
+  .editor .hl .k, .editor .hl .c { font-weight: inherit; font-style: normal; }  /* gleiche Zeichenbreite wie im Eingabefeld */
+
   /* ---------- Eingabe bleibt beim Lesen sichtbar ---------- */
   @media (min-width: 1180px) {
     .card.task { display: grid; grid-template-columns: minmax(0, 1fr) minmax(360px, 42%); gap: 0 36px; align-items: start; }
@@ -323,6 +341,7 @@
       height: calc(100vh - 240px); min-height: 320px;
       display: flex; flex-direction: column;
     }
+    .card.task .answer .editor { flex: 1; min-height: 0; display: flex; flex-direction: column; }
     .card.task .answer textarea { flex: 1; min-height: 0; resize: none; }
   }
   @media (max-width: 1179.98px) {
@@ -603,11 +622,60 @@
     state.answers[p.id] = { text: ta.value, t: Date.now() };
     saveLocal();
     autosize(ta);
+    paint(ta);
     markDirty();
     refreshNav();
     refreshProgress();
   }
+  // ---- Hervorhebung im Eingabefeld (gleiche Regeln wie die Codeblöcke im Blatt)
+  var HL_LANGS = ['sql', 'java', 'javascript', 'python'];
+  var KW_SQL = {}, KW_CODE = {};
+  (CFG.kw ? CFG.kw.sql : []).forEach(function (k) { KW_SQL[k] = 1; });
+  (CFG.kw ? CFG.kw.code : []).forEach(function (k) { KW_CODE[k] = 1; });
+  var RX_SQL = /(--[^\n]*)|('[^'\n]*')|(\$\$)|(\b\d+(?:\.\d+)?\b)|(\b[A-Za-z_][A-Za-z_0-9]*\b)/g;
+  var RX_CODE = /(\/\/[^\n]*|#[^\n]*)|("[^"\n]*"|'[^'\n]*')|(\$\$)|(\b\d+(?:\.\d+)?\b)|(\b[A-Za-z_][A-Za-z_0-9]*\b)/g;
+  function isCode(p) { return !p.learn && HL_LANGS.indexOf(p.lang) >= 0; }
+  function hl(code, lang) {
+    var rx = lang === 'sql' ? RX_SQL : RX_CODE, kws = lang === 'sql' ? KW_SQL : KW_CODE, out = '', pos = 0, m;
+    rx.lastIndex = 0;
+    while ((m = rx.exec(code))) {
+      var t = m[0];
+      out += esc(code.slice(pos, m.index));
+      if (lang !== 'python' && m[1] && t.charAt(0) === '#') out += esc(t);
+      else if (m[1]) out += '<span class="c">' + esc(t) + '</span>';
+      else if (m[2]) out += '<span class="s">' + esc(t) + '</span>';
+      else if (m[3]) out += '<span class="k">' + esc(t) + '</span>';
+      else if (m[4]) out += '<span class="n">' + esc(t) + '</span>';
+      else if (kws[lang === 'sql' ? t.toUpperCase() : t]) out += '<span class="k">' + esc(t) + '</span>';
+      else out += esc(t);
+      pos = rx.lastIndex;
+    }
+    return out + esc(code.slice(pos));
+  }
+  function paint(ta, nurScroll) {
+    var pre = ta.parentNode.querySelector('.hl');
+    if (!pre) return;
+    if (!nurScroll) {
+      var v = ta.value;
+      pre.firstChild.innerHTML = hl(v, PAGES[current].lang) + (v.slice(-1) === '\n' || !v ? ' ' : '');
+    }
+    pre.scrollTop = ta.scrollTop;
+    pre.scrollLeft = ta.scrollLeft;
+  }
+  function insertText(ta, text) {
+    if (!document.execCommand || !document.execCommand('insertText', false, text)) {
+      ta.setRangeText(text, ta.selectionStart, ta.selectionEnd, 'end');
+      onInput(ta);
+    }
+  }
   function onKey(e) {
+    var plain = !e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey && !e.isComposing;
+    if (e.key === 'Enter' && plain && isCode(PAGES[current])) {   // Einrückung der Zeile übernehmen
+      var ta0 = e.target, start = ta0.value.lastIndexOf('\n', ta0.selectionStart - 1) + 1;
+      var ind = ta0.value.slice(start, ta0.selectionStart).match(/^[ \t]*/)[0];
+      if (ind) { e.preventDefault(); insertText(ta0, '\n' + ind); }
+      return;
+    }
     if (e.key === 'Tab' && !e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey) {
       e.preventDefault();
       var ta = e.target;
@@ -660,19 +728,24 @@
       '</div>' +
       '<section class="answer">' +
         '<div class="answer-head"><span class="answer-label">Deine Lösung</span><span class="chip">' + esc(p.langLabel) + '</span></div>' +
-        '<textarea id="ta" spellcheck="false" autocomplete="off" autocapitalize="off" aria-label="Deine Lösung"></textarea>' +
+        '<div class="editor' + (isCode(p) ? ' code' : '') + '">' +
+          (isCode(p) ? '<pre class="hl" aria-hidden="true"><code></code></pre>' : '') +
+          '<textarea id="ta" spellcheck="false" autocomplete="off" autocapitalize="off" aria-label="Deine Lösung"' +
+          (isCode(p) ? ' wrap="off"' : '') + '></textarea></div>' +
         '<div class="answer-foot"><span>Seite ' + (i + 1) + ' von ' + PAGES.length + '</span>' +
         (p.template ? '<button class="link" id="resettpl">Vorlage wiederherstellen</button>' : '') + '</div>' +
       '</section>';
     var ta = $('#ta');
     ta.value = textOf(p);
     autosize(ta);
+    paint(ta);
     ta.addEventListener('input', function () { onInput(ta); });
+    ta.addEventListener('scroll', function () { paint(ta, true); });
     ta.addEventListener('keydown', onKey);
     ta.addEventListener('blur', flush);
     var rt = $('#resettpl');
     if (rt) rt.addEventListener('click', function () {
-      if (ta.value === p.template || confirm('Eingabe durch die leere Vorlage ersetzen?')) {
+      if (ta.value === p.template || confirm('Deine Eingabe bei dieser Aufgabe durch die ursprüngliche Vorlage ersetzen?')) {
         ta.value = p.template;
         onInput(ta);
       }
