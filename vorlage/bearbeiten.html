@@ -4,10 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Einstellungen · Lernseiten</title>
-<script>document.documentElement.dataset.theme = localStorage.getItem('lernseite.theme') || 'dark';</script>
 <style>
 __CSS__
-.wrap { max-width: 1080px; }
 .step { margin-bottom: 22px; }
 .head { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; margin-bottom: 4px; }
 .head .slug { color: var(--c-f); }
@@ -29,7 +27,6 @@ __CSS__
   <a class="brand" href="/"><div class="brand-dot"></div><div>Lernseiten<small>Blatt-Einstellungen</small></div></a>
   <div class="tools">
     <a class="btn primary" id="open" href="#">Öffnen</a>
-    <button class="btn" id="themebtn"></button>
   </div>
 </header>
 <main class="wrap">
@@ -173,15 +170,6 @@ __TEILEN_JS__
     });
   });
 
-  var tb = $('#themebtn');
-  function label() { tb.textContent = document.documentElement.dataset.theme === 'dark' ? 'Hell' : 'Dunkel'; }
-  label();
-  tb.addEventListener('click', function () {
-    var r = document.documentElement;
-    r.dataset.theme = r.dataset.theme === 'dark' ? 'light' : 'dark';
-    localStorage.setItem('lernseite.theme', r.dataset.theme);
-    label();
-  });
 })();
 </script>
 </body>

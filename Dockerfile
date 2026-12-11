@@ -15,6 +15,7 @@ COPY vorlage ./vorlage
 USER lernseiten
 EXPOSE 8770
 VOLUME /data
-HEALTHCHECK --interval=30s --timeout=5s --retries=3 \
+# start-interval: schon 1 s nach dem Start „healthy“, damit der Proxy nicht ~30 s „no available server“ zeigt
+HEALTHCHECK --interval=30s --timeout=5s --retries=3 --start-period=60s --start-interval=1s \
   CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8770/login', timeout=4)"
 CMD ["python", "server.py"]

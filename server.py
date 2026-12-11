@@ -11,7 +11,7 @@ Start Docker:  docker compose up -d --build
   /<slug>           ein Blatt (slugs sind global eindeutig)
   /mcp              MCP-Endpunkt (Streamable HTTP), Token: <passwort>_<username>
 
-Umgebungsvariablen: HOST, PORT, PUBLIC_URL, DATEN_DIR, REGISTRIERUNG (offen|aus), TRUST_PROXY (0|1), BEISPIEL (1|0)
+Umgebungsvariablen: HOST, PORT, PUBLIC_URL, DATEN_DIR, REGISTRIERUNG (offen|aus), TRUST_PROXY (0|1), BEISPIEL (0|1)
 Ohne PUBLIC_URL wird die Adresse aus der Anfrage genommen (Host, bei TRUST_PROXY auch X-Forwarded-Proto/CF-Visitor),
 also funktioniert die Seite auch hinter Cloudflare Tunnel oder einem anderen Proxy unter jeder Domain.
 
@@ -29,6 +29,8 @@ import os
 import re
 import secrets
 import shutil
+import signal
+import sys
 import tempfile
 import threading
 import time
@@ -50,7 +52,7 @@ PORT = int(os.environ.get("PORT", "8770"))
 PUBLIC_URL = (os.environ.get("PUBLIC_URL") or "").strip().rstrip("/")
 REGISTRIERUNG = os.environ.get("REGISTRIERUNG", "offen").lower() not in ("aus", "0", "false", "nein")
 TRUST_PROXY = os.environ.get("TRUST_PROXY", "0").lower() in ("1", "true", "ja")
-BEISPIEL = os.environ.get("BEISPIEL", "1").lower() not in ("0", "false", "nein")
+BEISPIEL = os.environ.get("BEISPIEL", "0").lower() in ("1", "true", "ja")
 HOST_RE = re.compile(r"^[A-Za-z0-9.\-]+(:\d{1,5})?$|^\[[0-9A-Fa-f:.]+\](:\d{1,5})?$")
 _ANFRAGE = threading.local()
 
@@ -2020,8 +2022,21 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def beispiel_anlegen():
-    """Legt beim ersten Start ein globales Beispielblatt an (Besitzer „system“)."""
-    if not BEISPIEL or alle_slugs():
+    """BEISPIEL=1: legt beim ersten Start ein globales Beispielblatt an (Besitzer „system“).
+    Sonst werden Blätter von „system“ (also ein früher angelegtes Beispiel) samt ihren Anhängen entfernt."""
+    if not BEISPIEL:
+        for slug in alle_slugs():
+            e = blatt_laden(slug)
+            if e and e["meta"]["owner"] == "system":
+                blatt_loeschen("system", slug)
+                print(f"Beispielblatt „{slug}“ entfernt (BEISPIEL=0)", flush=True)
+        for f in (NUTZER_DIR / "system" / "anhaenge").glob("*.md"):
+            f.unlink()
+        for d in (NUTZER_DIR / "system" / "anhaenge", NUTZER_DIR / "system"):
+            if d.is_dir() and not any(d.iterdir()):
+                d.rmdir()
+        return
+    if alle_slugs():
         return
     start = VORLAGE / "start"
     src = start / "blaetter" / "beispiel.md"
@@ -2041,4 +2056,5 @@ if __name__ == "__main__":
     beispiel_anlegen()
     print(f"Lernseiten auf {HOST}:{PORT} · öffentlich: {PUBLIC_URL or 'Adresse aus der Anfrage'} · "
           f"Proxy-Header: {'ja' if TRUST_PROXY else 'nein'} · Daten: {DATEN}", flush=True)
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     ThreadingHTTPServer((HOST, PORT), Handler).serve_forever()

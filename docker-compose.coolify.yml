@@ -8,7 +8,7 @@ services:
     environment:
       - TRUST_PROXY=1
       - REGISTRIERUNG=${REGISTRIERUNG:-offen}
-      - BEISPIEL=${BEISPIEL:-1}
+      - BEISPIEL=${BEISPIEL:-0}
       - PUBLIC_URL=${PUBLIC_URL:-}
     volumes:
       - lernseiten-daten:/data

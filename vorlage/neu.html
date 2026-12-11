@@ -4,7 +4,6 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Neues Blatt · Lernseiten</title>
-<script>document.documentElement.dataset.theme = localStorage.getItem('lernseite.theme') || 'dark';</script>
 <style>
 __CSS__
 .step { margin-bottom: 22px; }
@@ -32,7 +31,6 @@ __CSS__
   <a class="brand" href="/"><div class="brand-dot"></div><div>Lernseiten<small>Neues Blatt</small></div></a>
   <div class="tools">
     <a class="btn" href="/einstellungen">KI-Zugang</a>
-    <button class="btn" id="themebtn"></button>
   </div>
 </header>
 <main class="wrap">
@@ -220,15 +218,6 @@ __TEILEN_JS__
 
   var teilen = Teilen($('#teilen'), { benutzer: D.benutzer, ich: D.user, sichtbarkeit: 'privat', geteilt: [] });
 
-  var tb = $('#themebtn');
-  function label() { tb.textContent = document.documentElement.dataset.theme === 'dark' ? 'Hell' : 'Dunkel'; }
-  label();
-  tb.addEventListener('click', function () {
-    var r = document.documentElement;
-    r.dataset.theme = r.dataset.theme === 'dark' ? 'light' : 'dark';
-    localStorage.setItem('lernseite.theme', r.dataset.theme);
-    label();
-  });
 })();
 </script>
 </body>

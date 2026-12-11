@@ -152,7 +152,7 @@ Aufgabentext.
 | `PUBLIC_URL` | leer | feste öffentliche Adresse; leer = aus der Anfrage (Domain hinter Cloudflare/Proxy) |
 | `REGISTRIERUNG` | `offen` | `aus` sperrt neue Konten |
 | `TRUST_PROXY` | `0` | `1` hinter Cloudflare oder einem Reverse Proxy (IP aus `CF-Connecting-IP`/`X-Forwarded-For`, https aus `X-Forwarded-Proto`) |
-| `BEISPIEL` | `1` | globales Beispielblatt beim ersten Start |
+| `BEISPIEL` | `0` | `1`: globales Beispielblatt beim ersten Start; `0`: ein früher angelegtes wird beim Start entfernt |
 | `HOST`, `PORT` | `127.0.0.1`, `8770` | Bindung des Servers (im Container `0.0.0.0`) |
 | `BIND`, `HOST_PORT` | `127.0.0.1`, `8770` | Port auf dem Host (nur Compose). `0.0.0.0` = im ganzen Netz |
 | `CLOUDFLARE_TUNNEL_TOKEN` | leer | Token für das Profil `cloudflare` |

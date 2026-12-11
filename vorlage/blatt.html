@@ -4,15 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>__TITLE__</title>
-<script>
-  (function () {
-    var t = localStorage.getItem('lernseite.theme') || 'dark';
-    document.documentElement.dataset.theme = t;
-  })();
-</script>
 <style>
   /* Farben: mellow.nvim (mellow-theme/mellow.nvim, lua/mellow/colors.lua) */
-  :root, [data-theme="dark"] {
+  :root {
     color-scheme: dark;
     --chrome: #131314;          /* bg_dark */
     --bg: #161617;              /* bg */
@@ -39,32 +33,6 @@
     --c-f: #e29eca;             /* magenta */
     --sans: "Inter", "IBM Plex Sans", "Noto Sans", "Segoe UI", system-ui, sans-serif;
     --mono: "JetBrains Mono", "Fira Code", "Cascadia Code", "Noto Sans Mono", ui-monospace, monospace;
-  }
-  [data-theme="light"] {
-    color-scheme: light;
-    --chrome: #f4f4f4;          /* black */
-    --bg: #f7f7f7;              /* bg */
-    --surface: #fafafa;         /* bright_black */
-    --surface-2: #f4f4f4;       /* black */
-    --surface-3: #e6e6e7;       /* gray01 */
-    --border: #e6e6e7;          /* gray01 */
-    --border-strong: #d3d3d4;   /* gray02 */
-    --text: #4d4b65;            /* fg */
-    --muted: #7b7b7e;           /* gray07 */
-    --faint: #9d9da0;           /* gray05 */
-    --accent: #598c15;          /* green */
-    --accent-strong: #6fa32b;   /* bright_green */
-    --accent-soft: rgba(89, 140, 21, .12);
-    --warm: #c65c00;            /* yellow */
-    --warm-soft: rgba(198, 92, 0, .10);
-    --red: #e05439;             /* red */
-    --on-accent: #fafafa;
-    --shadow: 0 1px 2px rgba(77, 75, 101, .06), 0 12px 32px rgba(77, 75, 101, .08);
-    --c-k: #174c97;             /* blue */
-    --c-s: #598c15;             /* green */
-    --c-c: #9d9da0;             /* gray05 */
-    --c-n: #c65c00;             /* yellow */
-    --c-f: #bf386e;             /* magenta */
   }
 
   * { box-sizing: border-box; }
@@ -324,7 +292,6 @@
     white-space: pre; overflow-wrap: normal; overflow-x: auto;
   }
   .editor.code textarea::selection { background: rgba(144, 185, 159, .32); color: transparent; }
-  [data-theme="light"] .editor.code textarea::selection { background: rgba(89, 140, 21, .22); }
   .editor .hl {
     position: absolute; inset: 0; margin: 0; padding: 14px 16px; border: 1px solid transparent; border-radius: 14px;
     font-family: var(--mono); font-size: 14px; line-height: 1.6; tab-size: 2; letter-spacing: normal;
@@ -491,7 +458,6 @@
 <div class="menu-pop" id="menupop" hidden>
   <button id="exportbtn">Antworten exportieren</button>
   <button id="resetbtn">Neu beginnen (eigene Antworten löschen)</button>
-  <button id="themebtn"></button>
 </div>
 <div class="toast" id="toast"></div>
 <div class="backdrop" id="backdrop"></div>
@@ -903,16 +869,6 @@
     if (NARROW.matches) { document.body.classList.toggle('nav-open'); return; }
     var c = document.body.classList.toggle('nav-collapsed');
     localStorage.setItem('lernseite.nav', c ? 'collapsed' : 'open');
-  });
-  function themeLabel() {
-    $('#themebtn').textContent = document.documentElement.dataset.theme === 'dark' ? 'Helles Design' : 'Dunkles Design';
-  }
-  themeLabel();
-  $('#themebtn').addEventListener('click', function () {
-    var r = document.documentElement;
-    r.dataset.theme = r.dataset.theme === 'dark' ? 'light' : 'dark';
-    localStorage.setItem('lernseite.theme', r.dataset.theme);
-    themeLabel();
   });
   $('#exportbtn').addEventListener('click', function () {
     var blob = new Blob([JSON.stringify({ answers: state.answers, exported: new Date().toISOString() }, null, 1)],

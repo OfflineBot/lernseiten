@@ -4,7 +4,6 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Einstellungen · Lernseiten</title>
-<script>document.documentElement.dataset.theme = localStorage.getItem('lernseite.theme') || 'dark';</script>
 <style>
 __CSS__
 .step { margin-bottom: 22px; }
@@ -27,9 +26,23 @@ code { font-family: var(--mono); font-size: 13px; color: var(--c-f); }
 .aktiv { display: flex; gap: 10px; align-items: flex-start; padding: 14px 18px; margin-top: 18px; }
 .aktiv input { width: auto; margin-top: 3px; }
 .aktiv label { margin: 0; font-size: 14.5px; color: var(--text); cursor: pointer; }
-.modul { margin-bottom: 18px; }
-.modul-head { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; }
-.modul-head h2 { margin: 0; flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.modul { margin-bottom: 10px; padding: 0; }
+.modul-head { display: flex; align-items: center; gap: 8px; padding: 6px 14px 6px 6px; }
+.modul-toggle { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; background: none; border: 0;
+  color: inherit; font: inherit; text-align: left; cursor: pointer; padding: 8px 10px; border-radius: 10px; }
+.modul-toggle:hover { background: var(--surface-2); }
+.modul-toggle h2 { margin: 0; font-size: 17px; overflow-wrap: anywhere; }
+.modul-toggle h2::before { content: "▸"; display: inline-block; width: 18px; color: var(--faint); }
+.modul.offen .modul-toggle h2::before { content: "▾"; color: var(--accent); }
+.modul-meta { font-size: 12.5px; color: var(--faint); }
+.modul-meta .leer { font-style: italic; }
+.modul .pair { padding: 4px 20px 20px; }
+.modul:not(.offen) .pair, .modul:not(.offen) .modul-head .mini { display: none; }
+.modul-tools { display: flex; align-items: baseline; gap: 14px; margin: 34px 0 12px; }
+.modul-tools .sec { margin: 0; flex: 1; }
+.link { background: none; border: 0; padding: 0; font: inherit; font-size: 13px; color: var(--muted); cursor: pointer;
+  text-decoration: underline; text-underline-offset: 3px; }
+.link:hover { color: var(--accent); }
 .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
 .note { border: 1px solid var(--border); border-radius: 12px; padding: 12px 14px; background: var(--surface-2); min-width: 0; }
 .note-head { display: flex; align-items: baseline; gap: 8px; margin-bottom: 6px; }
@@ -66,9 +79,6 @@ code.k { font-family: var(--mono); font-size: 13px; color: var(--c-f); }
 <header class="top">
   <a class="btn" href="/">← Übersicht</a>
   <a class="brand" href="/"><div class="brand-dot"></div><div>Lernseiten<small>Einstellungen</small></div></a>
-  <div class="tools">
-    <button class="btn" id="themebtn"></button>
-  </div>
 </header>
 <main class="wrap">
   <h1>Einstellungen</h1>
@@ -140,7 +150,7 @@ code.k { font-family: var(--mono); font-size: 13px; color: var(--c-f); }
   <div class="sec">Allgemein</div>
   <section class="card"><div class="pair" id="allgemein"></div></section>
 
-  <div class="sec">Module</div>
+  <div class="modul-tools"><div class="sec">Module</div><button class="link" id="alleauf">Alle aufklappen</button><button class="link" id="allezu">Alle zuklappen</button></div>
   <div class="neu"><input type="text" id="neuname" maxlength="80" placeholder="Neues Modul, z. B. Datenbanken"><button class="btn primary" id="neubtn">Anlegen</button></div>
   <div id="module"></div>
 
@@ -229,6 +239,20 @@ code.k { font-family: var(--mono); font-size: 13px; color: var(--c-f); }
       '<button class="btn mini" data-act="cancel">Abbrechen</button><span class="small msg"></span></div></div></div>';
   }
   function key(el) { return el.dataset.modul + '\u0000' + el.dataset.art; }
+  // aufgeklappte Module merken (pro Browser); neu angelegte sind offen
+  var OFFEN = {};
+  try { OFFEN = JSON.parse(localStorage.getItem('lernseite.ls-offen') || '{}') || {}; } catch (e) { OFFEN = {}; }
+  function offenMerken() { localStorage.setItem('lernseite.ls-offen', JSON.stringify(OFFEN)); }
+  function setOffen(sec, auf) {
+    var k = sec.dataset.name.toLowerCase();
+    if (auf) OFFEN[k] = 1; else delete OFFEN[k];
+    sec.classList.toggle('offen', auf);
+    sec.querySelector('.modul-toggle').setAttribute('aria-expanded', auf);
+  }
+  function meta(m) {
+    function teil(lbl, n) { return n.text.trim() ? lbl + ' ' + when(n.t).replace('geändert ', '') : '<span class="leer">' + lbl + ' leer</span>'; }
+    return teil('Meine:', m.meine) + ' · ' + teil('KI:', m.ki);
+  }
   function textOf(modul, art) {
     if (!modul) return S.allgemein[art];
     for (var i = 0; i < S.module.length; i++) if (S.module[i].name === modul) return S.module[i][art];
@@ -253,7 +277,9 @@ code.k { font-family: var(--mono); font-size: 13px; color: var(--c-f); }
     $('#aktiv').checked = !!S.aktiv;
     $('#allgemein').innerHTML = note('', 'meine', S.allgemein.meine) + note('', 'ki', S.allgemein.ki);
     $('#module').innerHTML = S.module.length ? S.module.map(function (m) {
-      return '<section class="card modul" data-name="' + esc(m.name) + '"><div class="modul-head"><h2>' + esc(m.name) + '</h2>' +
+      return '<section class="card modul' + (OFFEN[m.name.toLowerCase()] ? ' offen' : '') + '" data-name="' + esc(m.name) + '">' +
+        '<div class="modul-head"><button class="modul-toggle" data-act="toggle" aria-expanded="' + !!OFFEN[m.name.toLowerCase()] + '"><h2>' + esc(m.name) + '</h2>' +
+        '<span class="modul-meta">' + meta(m) + '</span></button>' +
         '<button class="btn mini" data-act="rename">Umbenennen</button><button class="btn mini danger" data-act="del">Löschen</button></div>' +
         '<div class="pair">' + note(m.name, 'meine', m.meine) + note(m.name, 'ki', m.ki) + '</div></section>';
     }).join('') : '<p class="empty">Noch keine Module. Lege oben eins an, oder sag deiner KI zum Beispiel: ' +
@@ -294,14 +320,17 @@ code.k { font-family: var(--mono); font-size: 13px; color: var(--c-f); }
   document.addEventListener('click', function (e) {
     var b = e.target.closest('button[data-act]'); if (!b) return;
     var act = b.dataset.act, el = b.closest('.note'), sec = b.closest('.modul');
-    if (act === 'edit') { var n = textOf(el.dataset.modul, el.dataset.art); openEd(el, n.text, n.v).focus(); }
+    if (act === 'toggle') { setOffen(sec, !sec.classList.contains('offen')); offenMerken(); }
+    else if (act === 'edit') { var n = textOf(el.dataset.modul, el.dataset.art); openEd(el, n.text, n.v).focus(); }
     else if (act === 'cancel') { el.querySelector('.ed').hidden = true; render(); }
     else if (act === 'save') speichern(el);
     else if (act === 'rename') {
       var neu = prompt('Neuer Name für „' + sec.dataset.name + '“:', sec.dataset.name);
       if (neu === null || !neu.trim() || neu.trim() === sec.dataset.name) return;
       post('/api/lernstand/modul', { aktion: 'umbenennen', modul: sec.dataset.name, neuer_name: neu }).then(function (r) {
-        if (!r.ok) alert(r.error); laden();
+        if (!r.ok) return alert(r.error);
+        if (OFFEN[sec.dataset.name.toLowerCase()]) { delete OFFEN[sec.dataset.name.toLowerCase()]; OFFEN[neu.trim().toLowerCase()] = 1; offenMerken(); }
+        laden();
       });
     } else if (act === 'del') {
       if (!confirm('Modul „' + sec.dataset.name + '“ mit beiden Notizen löschen?')) return;
@@ -320,9 +349,16 @@ code.k { font-family: var(--mono); font-size: 13px; color: var(--c-f); }
     post('/api/lernstand/modul', { aktion: 'neu', modul: name }).then(function (r) {
       if (!r.ok) return alert(r.error);
       $('#neuname').value = '';
+      OFFEN[name.toLowerCase()] = 1; offenMerken();
       laden();
     });
   });
+  function alle(auf) {
+    document.querySelectorAll('.modul').forEach(function (sec) { setOffen(sec, auf); });
+    offenMerken();
+  }
+  $('#alleauf').addEventListener('click', function () { alle(true); });
+  $('#allezu').addEventListener('click', function () { alle(false); });
   $('#neuname').addEventListener('keydown', function (e) { if (e.key === 'Enter') $('#neubtn').click(); });
   $('#aktiv').addEventListener('change', function () {
     post('/api/lernstand/aktiv', { an: $('#aktiv').checked }).then(function (r) { S.aktiv = r.aktiv; });
@@ -431,15 +467,6 @@ code.k { font-family: var(--mono); font-size: 13px; color: var(--c-f); }
       $('#pwmsg').textContent = r.ok ? 'Geändert ✓' : r.error;
       if (r.ok) { $('#pwalt').value = ''; $('#pwneu').value = ''; }
     });
-  });
-  var tb = $('#themebtn');
-  function label() { tb.textContent = document.documentElement.dataset.theme === 'dark' ? 'Hell' : 'Dunkel'; }
-  label();
-  tb.addEventListener('click', function () {
-    var r = document.documentElement;
-    r.dataset.theme = r.dataset.theme === 'dark' ? 'light' : 'dark';
-    localStorage.setItem('lernseite.theme', r.dataset.theme);
-    label();
   });
 })();
 

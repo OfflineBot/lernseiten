@@ -1,5 +1,5 @@
 /* Farben: mellow.nvim, wie auf den Blatt-Seiten */
-:root, [data-theme="dark"] {
+:root {
   color-scheme: dark;
   --chrome: #131314; --bg: #161617; --surface: #1b1b1d; --surface-2: #18181a; --surface-3: #2a2a2d;
   --border: #2a2a2d; --border-strong: #3e3e43; --text: #c9c7cd; --muted: #9998a8; --faint: #757581;
@@ -9,15 +9,6 @@
   --shadow: 0 1px 2px rgba(0, 0, 0, .3), 0 12px 32px rgba(0, 0, 0, .35);
   --sans: "Inter", "IBM Plex Sans", "Noto Sans", "Segoe UI", system-ui, sans-serif;
   --mono: "JetBrains Mono", "Fira Code", "Cascadia Code", "Noto Sans Mono", ui-monospace, monospace;
-}
-[data-theme="light"] {
-  color-scheme: light;
-  --chrome: #f4f4f4; --bg: #f7f7f7; --surface: #fafafa; --surface-2: #f4f4f4; --surface-3: #e6e6e7;
-  --border: #e6e6e7; --border-strong: #d3d3d4; --text: #4d4b65; --muted: #7b7b7e; --faint: #9d9da0;
-  --accent: #598c15; --accent-strong: #6fa32b; --accent-soft: rgba(89, 140, 21, .12);
-  --warm: #c65c00; --warm-soft: rgba(198, 92, 0, .10); --red: #e05439; --red-soft: rgba(224, 84, 57, .10);
-  --on-accent: #fafafa; --c-k: #174c97; --c-f: #bf386e;
-  --shadow: 0 1px 2px rgba(77, 75, 101, .06), 0 12px 32px rgba(77, 75, 101, .08);
 }
 * { box-sizing: border-box; }
 body {
@@ -47,7 +38,8 @@ a { color: var(--accent); }
 .btn.primary:hover { background: var(--accent-strong); }
 .btn.warn { border-color: var(--warm); color: var(--warm); }
 .btn:disabled { opacity: .5; cursor: default; }
-.wrap { max-width: 980px; margin: 0 auto; padding: 34px 22px 60px; }
+.wrap { padding: 30px 32px 60px; }
+@media (max-width: 640px) { .wrap { padding: 24px 16px 50px; } }
 h1 { font-size: 26px; margin: 0 0 6px; letter-spacing: -.01em; }
 h2 { font-size: 18px; margin: 0 0 4px; }
 .lead { color: var(--muted); margin: 0 0 26px; }
