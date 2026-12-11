@@ -1398,10 +1398,19 @@ def json_script(obj):
     return json.dumps(obj, ensure_ascii=False).replace("<", "\\u003c")
 
 
+ICONS = {"/favicon.ico": ("favicon.ico", "image/x-icon"), "/favicon.svg": ("favicon.svg", "image/svg+xml"),
+         "/apple-touch-icon.png": ("apple-touch-icon.png", "image/png"),
+         "/icon-192.png": ("icon-192.png", "image/png"), "/icon-512.png": ("icon-512.png", "image/png")}
+ICON_LINKS = ('<link rel="icon" href="/favicon.ico" sizes="32x32">\n'
+              '<link rel="icon" href="/favicon.svg" type="image/svg+xml">\n'
+              '<link rel="apple-touch-icon" href="/apple-touch-icon.png">\n')
+
+
 def vorlage(name):
     text = (VORLAGE / name).read_text(encoding="utf-8")
     return (text.replace("__CSS__", (VORLAGE / "basis.css").read_text(encoding="utf-8"))
-            .replace("__TEILEN_JS__", (VORLAGE / "teilen.js").read_text(encoding="utf-8")))
+            .replace("__TEILEN_JS__", (VORLAGE / "teilen.js").read_text(encoding="utf-8"))
+            .replace("</head>", ICON_LINKS + "</head>", 1))
 
 
 def page_blatt(user, e):
@@ -1416,7 +1425,7 @@ def page_blatt(user, e):
            "title": b["title"], "subtitle": sub,
            "link": {"href": f"/{eltern}/", "text": f"/{eltern}"} if eltern else {"href": "/", "text": "Übersicht"},
            "slug": b["slug"], "edit": darf_bearbeiten(user, meta), "owner": meta["owner"] == user}
-    tpl = (VORLAGE / "blatt.html").read_text(encoding="utf-8")
+    tpl = (VORLAGE / "blatt.html").read_text(encoding="utf-8").replace("</head>", ICON_LINKS + "</head>", 1)
     return (tpl.replace("__TITLE__", html.escape(b["title"]))
             .replace("__CONFIG__", json_script(cfg)).replace("__DATA__", json_script({"pages": pages, "schema": b["schema"]})))
 
@@ -1777,7 +1786,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(code)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(data)))
-        self.send_header("Cache-Control", "no-store")
+        if "Cache-Control" not in (headers or {}):
+            self.send_header("Cache-Control", "no-store")
         for k, v in {**SICHERHEIT, **(headers or {})}.items():
             self.send_header(k, v)
         self.end_headers()
@@ -1798,8 +1808,12 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         self.setze_basis()
         path = self.path.split("?", 1)[0].split("#", 1)[0]
-        if path == "/favicon.ico":
-            return self.send(204, b"", "image/x-icon")
+        if path in ICONS:
+            datei, typ = ICONS[path]
+            f = VORLAGE / "icons" / datei
+            if f.exists():
+                return self.send(200, f.read_bytes(), typ, {"Cache-Control": "public, max-age=604800"})
+            return self.send(204, b"", typ)
         if path == "/robots.txt":
             return self.send(200, "User-agent: *\nDisallow: /\n", "text/plain; charset=utf-8")
         if path in ("/mcp", "/lernstand/mcp"):

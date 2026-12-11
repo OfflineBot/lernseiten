@@ -7,6 +7,8 @@
 <script>document.documentElement.dataset.theme = localStorage.getItem('lernseite.theme') || 'dark';</script>
 <style>
 __CSS__
+.wrap { max-width: none; padding: 30px 32px 60px; }
+@media (max-width: 600px) { .wrap { padding: 22px 14px 50px; } }
 .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 16px; }
 .tile { display: flex; flex-direction: column; }
 .tile a.open { color: inherit; text-decoration: none; display: block; flex: 1; }
@@ -47,6 +49,7 @@ details.hidden-list[open] summary::before { content: "▾ "; }
 </head>
 <body>
 <header class="top">
+  <a class="btn" href="/" id="backbtn" hidden>← Übersicht</a>
   <a class="brand" href="/"><div class="brand-dot"></div><div>Lernseiten<small id="brandsub">Übersicht</small></div></a>
   <div class="tools">
     <span class="user" id="user"></span>
@@ -78,6 +81,7 @@ details.hidden-list[open] summary::before { content: "▾ "; }
   if (D.lernstand) $('#lslink').hidden = false;
   if (D.bereich) {
     document.title = '/' + D.bereich + ' · Lernseiten';
+    $('#backbtn').hidden = false;
     $('#brandsub').textContent = 'Bereich /' + D.bereich;
     if (D.eigene.length) $('#neulink').href = '/neu?in=' + encodeURIComponent(D.bereich);  // nur im eigenen Bereich
   }
@@ -147,7 +151,7 @@ details.hidden-list[open] summary::before { content: "▾ "; }
     return h;
   }
   var html = '';
-  if (D.bereich) html += '<div class="crumb"><a href="/" class="small">← Übersicht</a><h1>/' + esc(D.bereich) + '/</h1></div>';
+  if (D.bereich) html += '<div class="crumb"><h1>/' + esc(D.bereich) + '/</h1></div>';
   html += section('Meine Blätter', D.eigene, 'eigene', D.bereich ? '' :
     'Noch keine eigenen Blätter. Unter <a href="/neu">+ Neues Blatt</a> anlegen oder per <a href="/einstellungen">KI-Zugang</a> von einer KI erstellen lassen.');
   html += section('Mit mir geteilt', D.geteilt, 'geteilt', '');

@@ -366,8 +366,9 @@
     .bar { display: none; }
   }
   @media (max-width: 900px) { .card.task .answer { bottom: -24px; } }
-  @media (max-width: 600px) { .progress { display: none; } .top { gap: 10px; padding: 0 12px; } }
+  @media (max-width: 600px) { .progress { display: none; } .top { gap: 10px; padding: 0 12px; } #switchlink .lbl { display: none; } }
   .top .btn { white-space: nowrap; }
+  #switchlink .lbl { margin-left: 6px; }
 
   .pager {
     flex: none;
@@ -422,12 +423,12 @@
 <body>
 <div class="app">
   <header class="top">
+    <a class="btn" id="switchlink" href="/"></a>
     <button class="btn icon" id="navbtn" title="Seitenleiste ein-/ausklappen">☰</button>
     <div class="brand"><div class="brand-dot"></div><div><span id="brandtitle"></span><small id="brandsub"></small></div></div>
     <div class="progress"><span id="progtext"></span><div class="bar"><div id="progbar"></div></div></div>
     <div class="status" id="status" data-s="pending"><i></i><span id="statustext">Lädt …</span></div>
     <div class="tools">
-      <a class="btn" id="switchlink" href="/"></a>
       <button class="btn" id="schemabtn" title="Anhang anzeigen">Anhang</button>
       <button class="btn" id="kibtn" title="Frage zur aktuellen Aufgabe für deine KI kopieren">KI</button>
       <a class="btn" id="editlink" href="#" hidden>Bearbeiten</a>
@@ -796,7 +797,8 @@
   $('#brandtitle').textContent = CFG.title;
   $('#brandsub').textContent = CFG.subtitle;
   $('#switchlink').href = CFG.link.href;
-  $('#switchlink').textContent = '← ' + CFG.link.text;
+  $('#switchlink').innerHTML = '←<span class="lbl">' + esc(CFG.link.text) + '</span>';
+  $('#switchlink').title = 'Zurück: ' + CFG.link.text;
   $('#prev').addEventListener('click', function () { go(current - 1); });
   $('#next').addEventListener('click', function () { go(current + 1); });
   var NARROW = matchMedia('(max-width: 900px)');
