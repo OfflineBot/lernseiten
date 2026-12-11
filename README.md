@@ -70,6 +70,8 @@ claude mcp add --transport http --scope user lernseiten https://lern.example.com
 
 **Claude.ai und Claude Desktop**: Einstellungen → Connectors → Eigenen Connector hinzufügen, als URL `https://lern.example.com/mcp?token=meinpasswort_anna` (Token URL-kodiert). Der Link enthält das Passwort.
 
+**ChatGPT** (Web): [chatgpt.com/plugins](https://chatgpt.com/plugins) → **+** → **Add custom MCP server** → Name `Lernseiten`, unter **Connection** die URL `https://lern.example.com/mcp?token=meinpasswort_anna` → Authentication **No authentication** → **I understand and want to continue** → **Create as a plugin** → installieren → im Chat `@Lernseiten`. Laut OpenAI nur im Browser und für ChatGPT Business, Enterprise und Edu.
+
 **Andere stdio-Clients**: Brücke `mcp_stdio.py`:
 
 ```json

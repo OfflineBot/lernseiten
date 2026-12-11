@@ -1181,6 +1181,13 @@ MCP_TOOLS = [
 ]
 
 
+NUR_LESEN = {"format_anleitung", "blaetter_auflisten", "blatt_lesen", "slug_pruefen", "benutzer_auflisten", "antworten_lesen"}
+LOESCHT = {"blatt_loeschen", "antworten_zuruecksetzen"}
+for _t in MCP_TOOLS:
+    _t["annotations"] = {"readOnlyHint": _t["name"] in NUR_LESEN, "destructiveHint": _t["name"] in LOESCHT,
+                         "openWorldHint": False}
+
+
 def mcp_format(user):
     text = (VORLAGE / "format.md").read_text(encoding="utf-8").split("\n## Ausgabe", 1)[0]
     repl = {"{{TITEL}}": "nach Wunsch des Benutzers", "{{SLUG}}": "mein-blatt", "{{UNTERTITEL}}": "kurzer Untertitel",
